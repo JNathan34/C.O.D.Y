@@ -3,8 +3,6 @@
   const memory=window.assistant?.localMemory;
   if(!memory)return;
   const byId=id=>document.getElementById(id);
-  const toggle=byId('local-memory-only');
-  const modeStatus=byId('memory-mode-status');
   const noteStatus=byId('local-memory-status');
   const editor=byId('memory-editor');
   const query=byId('local-memory-query');
@@ -15,27 +13,7 @@
   const exportButton=byId('local-memory-export');
   const backupStatus=byId('local-memory-backup-status');
   const errorText=error=>error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/,'');
-  let modeBusy=false,notesBusy=false;
-
-  function showMode({localOnly}){
-    toggle.checked=localOnly;
-    modeStatus.textContent=localOnly
-      ? 'Claude Code is paused. Your sign-in stays connected.'
-      : 'Claude Code can use memories from your signed-in account.';
-  }
-  async function changeMode(configure){
-    if(modeBusy)return;
-    const enabled=toggle.checked;
-    modeBusy=toggle.disabled=true;
-    try{showMode(await (configure?memory.configure(enabled):memory.mode()));}
-    catch(error){
-      if(configure){
-        toggle.checked=!enabled;
-        try{showMode(await memory.mode());}catch{}
-      }
-      modeStatus.textContent=errorText(error);
-    }finally{modeBusy=toggle.disabled=false;}
-  }
+  let notesBusy=false;
 
   async function showNotes(){
     const notes=await memory.notes(query.value);
@@ -97,11 +75,9 @@
     });
   }
 
-  toggle.addEventListener('change',()=>void changeMode(true));
   importButton.addEventListener('click',()=>void runBackup('import'));
   exportButton.addEventListener('click',()=>void runBackup('export'));
   document.querySelector('[data-tab="memory"]').addEventListener('click',()=>{
-    void changeMode(false);
     void updateNotes();
   });
   searchForm.addEventListener('submit',event=>{event.preventDefault();void updateNotes();});

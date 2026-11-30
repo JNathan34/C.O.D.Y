@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const {screenMarkState}=require('./drawing-mark-state.cjs');
+const {patchNativeState}=require('./drawing-layout-state.cjs');
 
 const assets = path.resolve(__dirname, '../run/current/Assets/Engine');
 function insert(file, anchor, code) {
@@ -33,3 +34,7 @@ insert('clicky-draw-native.js', '    setPieces(source)', `    codyScreenMarks() 
       return JSON.stringify((${screenMarkState.toString()})(session, unitOf));
     },
 `);
+
+const nativeFile = path.join(assets, 'clicky-draw-native.js');
+const nativeSource = fs.readFileSync(nativeFile, 'utf8');
+fs.writeFileSync(nativeFile, patchNativeState(nativeSource));

@@ -23,6 +23,8 @@ node (Join-Path $PSScriptRoot 'patch-drawing-tracking.cjs')
 if ($LASTEXITCODE -ne 0) { throw 'Drawing runtime patch failed.' }
 node (Join-Path $PSScriptRoot 'verify-drawing-runtime.cjs')
 if ($LASTEXITCODE -ne 0) { throw 'Drawing runtime geometry verification failed.' }
+node --test (Join-Path $reworkRoot 'frontend\original-cody\tests\drawing-layout-state.test.cjs')
+if ($LASTEXITCODE -ne 0) { throw 'Drawing layout state verification failed.' }
 New-Item -ItemType Directory -Path (Join-Path $runtime 'Assets\Cody') -Force | Out-Null
 Copy-Item -LiteralPath .\frontend\original-cody\assets\brand\cody-64.png -Destination (Join-Path $runtime 'Assets\Cody\cody-64.png') -Force
 New-Item -ItemType Directory -Path (Join-Path $runtime 'Assets\Cody\Cursors') -Force | Out-Null
