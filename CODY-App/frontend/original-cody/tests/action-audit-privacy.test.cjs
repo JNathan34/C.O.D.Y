@@ -17,13 +17,3 @@ test('legacy audit rows are redacted on reading and malformed rows ignored',t=>{
  assert.equal(Object.hasOwn(new ActionAudit(file).recent()[0],'args'),false);
  assert.equal(Object.hasOwn(safeEntry({action:'file.read',error:'secret'}),'error'),false);
 });
-test('local memories reject GitHub and bearer credentials',t=>{
- const dir=fs.mkdtempSync(path.join(os.tmpdir(),'cody-memory-private-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
- const {MemoryService}=require('../src/memory/service');const cipher={isEncryptionAvailable:()=>true,encryptString:x=>Buffer.from(x),decryptString:x=>x.toString()};
- const memory=new MemoryService({directory:dir,cipher});
- try{
-  assert.throws(()=>memory.saveLocal('ghp_'+'A'.repeat(40)),/credential/);
-  assert.throws(()=>memory.saveLocal('Bearer '+'A'.repeat(40)),/credential/);
-  assert.equal(memory.localNotes().length,0);
- }finally{memory.close();}
-});

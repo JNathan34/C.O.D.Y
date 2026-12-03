@@ -43,9 +43,7 @@
     <Reference Include="HeyClicky.Agents">
       <HintPath>../../pristine/windows-1.1.3/HeyClicky.Agents.dll</HintPath>
     </Reference>
-    <Reference Include="HeyClicky.Drawing">
-      <HintPath>../../pristine/windows-1.1.3/HeyClicky.Drawing.dll</HintPath>
-    </Reference>
+    <ProjectReference Include="../Cody.Drawing/Cody.Drawing.csproj" />
     <Reference Include="HeyClicky.Platform">
       <HintPath>../../pristine/windows-1.1.3/HeyClicky.Platform.dll</HintPath>
     </Reference>

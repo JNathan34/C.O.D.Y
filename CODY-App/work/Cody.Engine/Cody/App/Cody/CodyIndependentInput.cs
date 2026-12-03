@@ -118,9 +118,14 @@ internal static class CodyIndependentInput
     private static async Task<ClickyActuation> EnterText(string text,bool replace,string? paste,CancellationToken ct)
     {
         using var typing=CancellationTokenSource.CreateLinkedTokenSource(ct,inputCancellation?.Token??CancellationToken.None);
-        nint window=GetForegroundWindow();
         int ticket=generation;
+        nint window=GetForegroundWindow();
+        var restored=await CodyProofread.RestoreFocusedField(observedTextWindow,cancellation:typing.Token);
+        if(restored!=0)window=restored;
+        if(!active||ticket!=generation||typing.IsCancellationRequested)return Refuse("Computer control stopped before text entry.");
         if(window==0)return Refuse("Click the intended text field first.");
+        GetWindowThreadProcessId(window,out var inputPid);
+        if(CodyDrawingOwner.Own((int)inputPid))return Refuse("The C.O.D.Y. chat has focus. Click the intended text field and try again.");
         if(!CodyMonitorAccess.AllowsWindow(window))return Refuse(CodyMonitorAccess.Blocked);
         if(observedTextWindow!=0&&observedTextWindow!=window)
             return Refuse("The foreground app changed after the last observation. Inspect the intended field again before typing.");

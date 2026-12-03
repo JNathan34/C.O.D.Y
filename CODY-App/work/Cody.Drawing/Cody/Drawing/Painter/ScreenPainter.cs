@@ -936,7 +936,7 @@ internal sealed class ScreenPainter
 
 	internal static PenStroke Visit(Vector2 point, AnimationSpec animation)
 	{
-		PenStroke penStroke = new PenStroke();
+		PenStroke penStroke = new PenStroke { Points = Array.Empty<Vector2>(), BeginTime = 0, Duration = 0, Timing = default };
 		penStroke.Points = new Vector2[1] { point };
 		penStroke.BeginTime = animation.BeginTime;
 		penStroke.Duration = animation.Duration;
@@ -2290,7 +2290,7 @@ internal sealed class ScreenPainter
 			containerVisual.Children.InsertAtTop(shapeVisual5);
 			AnimateSpringVector2(compositionSpriteShape2, "Offset", vector, vector2, valueOrDefault2.BeginTime, response, node2);
 			FadeAwayAt(shapeVisual5, valueOrDefault2.BeginTime + valueOrDefault2.Duration + 0.25, 0.3, node2);
-			PenStroke penStroke = new PenStroke();
+			PenStroke penStroke = new PenStroke { Points = Array.Empty<Vector2>(), BeginTime = 0, Duration = 0, Timing = default };
 			penStroke.Points = new Vector2[2] { vector, vector2 };
 			penStroke.BeginTime = valueOrDefault2.BeginTime;
 			penStroke.Duration = valueOrDefault2.Duration;

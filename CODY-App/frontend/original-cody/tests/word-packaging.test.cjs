@@ -92,7 +92,8 @@ test('packaged Word module runs its extracted helper through real PowerShell',{
     const source=path.join(folder,'source'),archive=path.join(folder,'app.asar');
     fs.mkdirSync(path.join(source,'src/control'),{recursive:true});
     fs.mkdirSync(path.join(source,'windows'));
-    for(const file of ['word-document.js','windows.js'])fs.copyFileSync(path.join(__dirname,'../src/control',file),path.join(source,'src/control',file));
+    for(const file of ['word-document.js','word-text-edits.js','windows.js'])fs.copyFileSync(path.join(__dirname,'../src/control',file),path.join(source,'src/control',file));
+    fs.copyFileSync(path.join(__dirname,'../src/command-text.js'),path.join(source,'src/command-text.js'));
     // This helper checks both the physical script path and the stdin payload without touching Word.
     fs.writeFileSync(path.join(source,'windows/word-document.ps1'),`if($payload.mode -ne 'snapshot'){throw 'Missing stdin payload'}\n@{ok=$true;target=@{fingerprint='packaged';window='123'}}|ConvertTo-Json -Compress`);
     await asar.createPackageWithOptions(source,archive,{unpack:'**/{'+config.asarUnpack.join(',')+'}'});

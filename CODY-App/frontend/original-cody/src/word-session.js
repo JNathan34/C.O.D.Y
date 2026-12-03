@@ -4,6 +4,7 @@ const {wordIntent,directPlan,requestedPaths,validatePlan,referenceLayout}=requir
 const {WORD_TARGET,parseWordCommand,parseWordInsertion}=require('./control/word-edit');
 const {isImageAttachment}=require('./attachments');
 const {commandText}=require('./command-text');
+const {revisionTarget}=require('./control/word-text-edits');
 
 const DraftWithoutTopic=/^(?:put|add|insert) (?:some )?(?:pictures|photos|images) and (?:some )?(?:words|text) (?:in|into) (?:this|the|my) (?:Word )?document(?:[,.]?\s+(?:and )?make it look like a (?:proper|professional) document)?[.!]?$/i;
 const TargetPhrase='(?:in|into|inside|to|for)\\s+'+WORD_TARGET;
@@ -54,8 +55,8 @@ function simpleDraft(text,{explicitWord=false}={}){
 }
 
 class WordSession {
-  constructor({controller,engine,localMemoryOnly=()=>false,canDraft=()=>true,readReferenceLayout=referenceLayout,prepareImages=async images=>images}){
-    Object.assign(this,{controller,engine,localMemoryOnly,canDraft,readReferenceLayout,prepareImages});
+  constructor({controller,engine,canDraft=()=>true,readReferenceLayout=referenceLayout,prepareImages=async images=>images}){
+    Object.assign(this,{controller,engine,canDraft,readReferenceLayout,prepareImages});
     this.pending=new Map();
   }
   matches(text,chatId,capabilityId,localRoute){
@@ -187,6 +188,19 @@ class WordSession {
       throw Error('The Word document changed since the previous request. Send the complete request for the intended document.');
     }
     const request=previous?previous.text+'\nFollow-up from the user\n'+text:text;
+    const revision=revisionTarget(request);
+    if(!direct&&revision?.scope==='selection'){
+      if(snapshot.target.start===snapshot.target.end)return {reply:'Select the text you want rewritten in Word, then ask again.'};
+      if(snapshot.context.selectionTruncated)throw Error('Select a shorter section to rewrite; the selected text exceeds the document context limit.');
+    }
+    if(!direct&&revision?.scope==='paragraph'){
+      const first=revision.paragraph??snapshot.context.currentParagraph;
+      if(!Number.isInteger(first))throw Error('The current paragraph is outside the document context. Select the text in Word and ask to rewrite the selection.');
+      for(let number=first;number<=(revision.through??first);number++){
+        const source=snapshot.context.paragraphs?.find(item=>(item.number??item.paragraph)===number);
+        if(!source||source.truncated)throw Error('That paragraph is outside the complete document context. Select a shorter section in Word to rewrite.');
+      }
+    }
     if(request.length>25000)throw Error('Use a shorter document request.');
     const attachments=[...new Set([...(previous?.files||[]),...files])];
     const images=requestedPaths(request,attachments).filter(isImageAttachment);
@@ -206,8 +220,7 @@ class WordSession {
     if(!plan&&draftKind==='introduction')plan={steps:[{type:'paragraph',text:Introduction,style:'normal'}]};
     if(!plan){
       if(!this.canDraft())throw Error('Choose C.O.D.Y.’s built-in AI connection to draft Word content.');
-      if(this.localMemoryOnly())throw Error('Enable your conversational AI connection to draft Word content. Direct Word commands are available locally.');
-      const context={...snapshot.context};
+      const context={...snapshot.context,...(revision?{revisionTarget:revision}:{})};
       const references=attachments.filter(file=>/\.(?:docx?|rtf|odt|pdf|txt|md)$/i.test(file));
       if(!previous&&!references.length&&DraftWithoutTopic.test(text.trim())&&context.paragraphs?.every(paragraph=>!paragraph.text.trim())&&
         !context.pictureCount&&!context.inlinePictureCount){
@@ -248,6 +261,20 @@ class WordSession {
         return {reply:'The direct Word editor could not apply this request. '+generated.unsupported.trim().slice(0,600)+' You can ask me to use Computer Use for this separately.'};
       }
       plan=generated;
+      if(revision&&Array.isArray(plan.steps)){
+        if(plan.steps.length!==1||!['replace','paragraph'].includes(plan.steps[0].type))
+          throw Error('The Word rewrite did not target a single existing section. Nothing was changed; try a more specific rewrite request.');
+        const step=plan.steps[0];
+        if(typeof step.text!=='string'||!step.text.trim())
+          throw Error('The rewrite returned no revised text. Your Word document was left unchanged.');
+        if(step.paragraph!==undefined&&step.paragraph!==revision.paragraph||
+           step.through!==undefined&&step.through!==revision.through||
+           step.scope!==undefined&&step.scope!==revision.scope)
+          throw Error('The rewrite targeted different text. Your Word document was left unchanged.');
+        // A prose-only response must revise the requested range, never append a
+        // new paragraph or reset the existing paragraph style to Normal.
+        plan={...plan,steps:[{...(step.type==='replace'?step:{text:step.text}),type:'replace',...revision}]};
+      }
       note=typeof generated.note==='string'?generated.note.slice(0,1000):'';
     }
     const paths=requestedPaths(request,attachments);

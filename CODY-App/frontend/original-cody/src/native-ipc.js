@@ -3,7 +3,6 @@ const {randomUUID}=require('node:crypto');
 const {stripWakeText,isListeningCancellation}=require('./voice/keyword-wake-listener');
 const {RpsVoice}=require('./rps-voice');
 const {taskState}=require('./background-tasks');
-const {localMemoryText,SHARED_PAUSED}=require('./memory/commands');
 const {localMentions,localMentionRoute}=require('./mentions');
 const {normalizeMentions}=require('./mentions-normalize');
 const {normalizePluginCatalog,isReplacedWhatsAppPlugin}=require('./plugin-catalog');
@@ -13,9 +12,9 @@ const {RGB_PLUGIN_ID}=require('./rgb-commands');
 const {WordSession}=require('./word-session');
 const NATIVE_VOICES=Object.freeze(['cedar','marin','alloy','ash','ballad','coral','echo','sage','shimmer','verse']);
 const {attachmentNames}=require('./attachments');
-function installNativeIpc({ipcMain,engine,store,sendUI,getState,getWindow,utilities,rps,capture,attachments,chooseFiles,controller,chooseWorkingFolder,prepareWordImages,captureTextEnabled=()=>false,onTasks=()=>{},showFiles=()=>{},fileDragging=()=>{},showApprovals=()=>{},cancelLocalApprovals=()=>{},isMicrophoneMuted=()=>false,localMemoryOnly=()=>false,saveLocalMemory,onMemoryModeChange=()=>{}}){
-  let active=null,changingMemoryMode=false;
-  const wordSession=new WordSession({controller,engine,localMemoryOnly,
+function installNativeIpc({ipcMain,engine,store,sendUI,getState,getWindow,utilities,rps,capture,attachments,chooseFiles,controller,chooseWorkingFolder,prepareWordImages,captureTextEnabled=()=>false,onTasks=()=>{},showFiles=()=>{},fileDragging=()=>{},showApprovals=()=>{},cancelLocalApprovals=()=>{},isMicrophoneMuted=()=>false,readyConversation=async()=>{}}){
+  let active=null;
+  const wordSession=new WordSession({controller,engine,
     prepareImages:prepareWordImages});
   const turnChats=new Map(),reports=new Set();
   let tasks=taskState(null,false);
@@ -33,19 +32,6 @@ function installNativeIpc({ipcMain,engine,store,sendUI,getState,getWindow,utilit
   const rememberPermissions=value=>{if(store.data?.settings&&store.setNativePermissions){store.setNativePermissions(value);sendUI('settings-changed',store.data.settings);}return value;};
   engine.on('permissions-changed',rememberPermissions);
   handle('audio-output-devices',()=>engine.request('audio-output-devices'));
-  handle('memory-mode-state',()=>({localOnly:localMemoryOnly()}));
-  handle('memory-mode-configure',async localOnly=>{
-    if(typeof localOnly!=='boolean')throw Error('Choose a memory mode.');
-    if(changingMemoryMode||active)throw Error('Finish the current reply before changing memory mode.');
-    changingMemoryMode=true;
-    try{
-      const previous=localMemoryOnly();
-      const state=await engine.request('memory-mode-configure',{localOnly});
-      if(state.localOnly!==previous)onMemoryModeChange(state.localOnly);
-      return state;
-    }
-    finally{changingMemoryMode=false;}
-  });
   handle('audio-output-select',deviceId=>{
     if(typeof deviceId!=='string'||deviceId.length>512)throw Error('Invalid output device.');
     return engine.request('audio-output-select',{deviceId});
@@ -55,7 +41,7 @@ function installNativeIpc({ipcMain,engine,store,sendUI,getState,getWindow,utilit
     const items=utilities?localMentions.filter(item=>
       (item.id!==WHATSAPP_DRAFTS_PLUGIN||utilities.whatsappDrafts)&&(item.id!==PLEX_PLUGIN_ID||utilities.selfHosted)&&
       (item.id!==RGB_PLUGIN_ID||utilities.rgbLighting?.pluginEnabled===true)):[];
-    if(localOnly===true||localMemoryOnly())return {items:normalizeMentions([],items)};
+    if(localOnly===true)return {items:normalizeMentions([],items)};
     try{return {items:normalizeMentions(await engine.request('mentions-list'),items)};}
     catch{return {items:normalizeMentions([],items),error:'Could not load available mentions.'};}
   });
@@ -146,7 +132,7 @@ function installNativeIpc({ipcMain,engine,store,sendUI,getState,getWindow,utilit
     active.answer=sendMessage('assistant',result.reply,'heyclicky',{...result,plexAvailability:route?.action==='overseerr-availability'});
     finish();
     if(gameRequest&&rps?.active&&rps.phase==='ready'){void gameVoice.start();return result;}
-    if(speak&&!localMemoryOnly()&&!result.error&&!result.cancelled)void engine.request('speak',{turn:operation.turn,text:result.confirmation||result.reply}).catch(error=>sendUI('diagnostic',error.message));
+    if(speak&&!result.error&&!result.cancelled)void engine.request('speak',{turn:operation.turn,text:result.confirmation||result.reply}).catch(error=>sendUI('diagnostic',error.message));
     return result;
   }
   function wordRoute(text,chatId,capabilityId,route,files,currentMessageId){
@@ -181,7 +167,7 @@ function installNativeIpc({ipcMain,engine,store,sendUI,getState,getWindow,utilit
     const text=operation?.wake?stripWakeText(data.text):data.text;
     const route=operation&&!operation.files?.length?utilities?.match(text,{spoken:true,...operation.mediaContext}):null;
     const word=operation&&wordRoute(text,operation.chatId,'',route,operation.files,operation.user?.id);
-    const handled=Boolean(operation&&(operation.files?.length||route||word||localMemoryText(text,localMemoryOnly())));
+    const handled=Boolean(operation&&(operation.files?.length||route||word));
     if(operation&&!operation.voiceClassified){
       operation.quietUtility=usesUtilityCard(route);
       operation.voiceClassified=true;
@@ -205,7 +191,7 @@ function installNativeIpc({ipcMain,engine,store,sendUI,getState,getWindow,utilit
     const transcript=active.wake?stripWakeText(data.text):data.text;
     if(!transcript)return;
     const privateDraft=utilities?.match(transcript,{spoken:true})?.action==='whatsapp-draft';
-    const text=privateDraft?'Private WhatsApp draft':localMemoryText(transcript,localMemoryOnly())?'Private memory request':transcript;
+    const text=privateDraft?'Private WhatsApp draft':transcript;
     if(!active.user)active.user=sendMessage('user',text);else replace(active.user,text);
   });
   engine.on('response',data=>{if(!active||active.turn!==data.turn)return;if(!active.answer)active.answer=sendMessage('assistant',data.text);else replace(active.answer,data.text);});
@@ -325,18 +311,9 @@ function installNativeIpc({ipcMain,engine,store,sendUI,getState,getWindow,utilit
        icon:typeof mention.icon==='string'&&/^[a-z][a-z0-9-]{0,63}$/.test(mention.icon)?mention.icon:'plug',
        offset:mention.offset,...(typeof mention.logo==='string'&&/^https:\/\/[^\s]{1,500}$/.test(mention.logo)?{logo:mention.logo}:{})}:null;
     if(gameVoice?.running)await gameVoice.cancel();
-    if(changingMemoryMode)return {error:'Wait for C.O.D.Y. to finish changing memory mode.'};
-    const note=capabilityId?null:localMemoryText(text,localMemoryOnly());
-    if(note!==null){
-      if(!saveLocalMemory)return {error:'Local memory is unavailable.'};
-      const result=saveLocalMemory(note);
-      for(const [role,message] of [['user','Private memory request'],['assistant',result.added?'Saved on this PC. Open Settings → Memory to view it.':'This memory is already saved on this PC.']])
-        sendUI('message-added',{chatId,message:store.addMessage(chatId,role,message,'local')});
-      return {local:true};
-    }
     let batch;try{batch=attachments?await attachments.prepare(chatId):{paths:[],ids:[]};}catch(error){return {error:error.message};}
     const files=batch.paths;
-    if(active||changingMemoryMode)return {error:'Another operation is in progress'};
+    if(active)return {error:'Another operation is in progress'};
     if(!text&&!files.length)return {error:'Enter a message or attach a file.'};
     const matchedRoute=utilities?.match(text,{capabilityId,...mediaContext(chatId)});
     const whatsappRoute=matchedRoute?.action==='whatsapp-draft'?matchedRoute:null;
@@ -361,14 +338,13 @@ function installNativeIpc({ipcMain,engine,store,sendUI,getState,getWindow,utilit
       return {started:true,local:true,utility:true};
     }
     text ||= 'Please review the attached files.';
-    if(localMemoryOnly())return {error:SHARED_PAUSED};
+    await readyConversation();
     const status=await engine.refresh();
-    if(changingMemoryMode||active)return {error:'Another operation is in progress'};
-    if(localMemoryOnly())return {error:SHARED_PAUSED};
+    if(active)return {error:'Another operation is in progress'};
     if(!status.signedIn)return {error:'Sign in to the existing AI connection in Settings → Plugins.'};
     if(capabilityId){
       try{await engine.request('mentions-check',{capabilityId});}catch(error){return {error:error.message};}
-      if(active||changingMemoryMode||localMemoryOnly())return {error:'Another operation is in progress. Try again.'};
+      if(active)return {error:'Another operation is in progress. Try again.'};
     }
     active={turn:randomUUID(),chatId,files,attachmentBatch:batch,mention:cleanMention};active.user=sendMessage('user',text);active.answer=sendMessage('assistant','');sendUI('busy',{busy:true});
     sendUI('native-turn-status',{id:active.turn,text:'Working…'});
@@ -381,7 +357,6 @@ function installNativeIpc({ipcMain,engine,store,sendUI,getState,getWindow,utilit
   handle('send-message',submit);
   const beginVoice=async({audioPrefix,wake=false,streamedAudio=false}={})=>{
     if(isMicrophoneMuted())throw Error('C.O.D.Y. microphone is muted. Press Ctrl + Alt + M to unmute.');
-    if(changingMemoryMode)throw Error('Wait for C.O.D.Y. to finish changing memory mode.');
     if(gameVoice?.running)return {listening:!wake&&gameVoice.capture};
     if(active){const drive=await engine.request('drive-state');throw Error(drive.active?'Press Esc to stop computer use first.':'Finish the current reply first');}
     const operation=active={turn:randomUUID(),chatId:store.data.activeChatId,voice:true,wake,streamedAudio:wake&&streamedAudio};
@@ -392,10 +367,12 @@ function installNativeIpc({ipcMain,engine,store,sendUI,getState,getWindow,utilit
       operation.files=operation.attachmentBatch.paths;
       if(active!==operation||operation.wakeCancelled)return {listening:false};
       if(isMicrophoneMuted())throw Error('C.O.D.Y. microphone is muted. Press Ctrl + Alt + M to unmute.');
+      await readyConversation();
+      if(active!==operation||operation.wakeCancelled)return {listening:false};
       const result=await engine.request('begin',{
         turn:operation.turn,...(wake?{wake:true}:{}),...(operation.streamedAudio?{streamedAudio:true}:{}),
         captureText:captureTextEnabled(),clientPid:process.pid,
-        ...(operation.files.length||wake||localMemoryOnly()?{utilityOnly:true}:{}),
+        ...(operation.files.length||wake?{utilityOnly:true}:{}),
         ...(audioPrefix?{audioPrefix}:{})
       });
       if(active!==operation||operation.wakeCancelled)return {listening:false};
@@ -420,15 +397,6 @@ function installNativeIpc({ipcMain,engine,store,sendUI,getState,getWindow,utilit
       if(result.controlStopped){operation.cancelled=true;if(!operation.user&&result.transcript)operation.user=sendMessage('user',result.transcript);operation.answer=sendMessage('assistant','Stopped.');finish();}
       else if(word){
         await runWord(operation,result.utilityText,word);
-      }
-      else if(localMemoryText(result.utilityText,localMemoryOnly())){
-        if(operation.user)replace(operation.user,'Private memory request');
-        else operation.user=sendMessage('user','Private memory request','local');
-        operation.answer=sendMessage('assistant','Type this memory or add it in Settings → Memory.','local');finish();
-      }
-      else if(result.utilityText&&localMemoryOnly()&&!route){
-        if(!operation.user)operation.user=sendMessage('user',result.utilityText);
-        operation.answer=sendMessage('assistant',SHARED_PAUSED,'local');finish();
       }
       else if(result.utilityText&&(operation.files?.length||operation.wake)&&!route){
         if(!operation.user)operation.user=sendMessage('user',result.utilityText);operation.answer=sendMessage('assistant','');sendUI('busy',{busy:true});
@@ -466,8 +434,8 @@ function installNativeIpc({ipcMain,engine,store,sendUI,getState,getWindow,utilit
     cancelLocalApprovals();utilities?.cancel();await gameVoice?.cancel();await engine.request('cancel');finish();return true;
   };
   handle('stop-turn',cancel);handle('voice-cancel',cancel);
-  handle('new-chat',async()=>{rps?.close();await cancel();await engine.request('fresh');const chat=store.newChat();sendUI('chats-changed',store.publicState());return chat;});
-  handle('select-chat',async id=>{rps?.close();await cancel();await engine.request('fresh');store.select(id);sendUI('chats-changed',store.publicState());return store.chat(id);});
+  handle('new-chat',async()=>{rps?.close();await cancel();await readyConversation();await engine.request('fresh');const chat=store.newChat();sendUI('chats-changed',store.publicState());return chat;});
+  handle('select-chat',async id=>{rps?.close();await cancel();await readyConversation();await engine.request('fresh');store.select(id);sendUI('chats-changed',store.publicState());return store.chat(id);});
   handle('delete-chat',id=>{
     if(active?.chatId===id)throw Error('Stop the active task first');
     store.deleteChat(id);

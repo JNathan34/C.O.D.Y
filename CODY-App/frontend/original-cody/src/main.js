@@ -16,11 +16,9 @@ const {CaptureRegistry}=require('./visuals/captures');
 const {VisualLedger}=require('./visuals/ledger');
 const {screen,powerMonitor}=require('electron');
 const {createHash,randomUUID}=require('node:crypto');
-const {MemoryService}=require('./memory/service');
-const {registerMemoryIpc}=require('./memory/ipc');
 const {CapabilityRegistry}=require('./providers/capabilities');
 const backendCapabilities=new CapabilityRegistry();
-let memory,memoryError='',nativeBindings;
+let nativeBindings;
 const {StateStore}=require('./store');
 const {registerSettingsBackupIpc}=require('./settings-backup');
 const {SubtitleOverlay}=require('./subtitles/overlay');
@@ -98,7 +96,6 @@ let nativeTasks={connected:false,tasks:[],activeCount:0};
 let desktopTimer,rps,screenCapture,monitors,captureQuitPending=false,captureQuitReady=false;
 let annotations,scene,captures,visualLedger;
 const integrationProfile=process.env.CODY_PROFILE_DIR?path.resolve(process.env.CODY_PROFILE_DIR):path.join(app.getPath('appData'),'CODY-Integrated');
-const localMemoryOnly=()=>require('node:fs').existsSync(path.join(integrationProfile,'native-state','local-memory-only'));
 require('node:fs').mkdirSync(integrationProfile,{recursive:true});
 app.setPath('userData',integrationProfile);
 app.setName(branding.name);
@@ -197,7 +194,6 @@ function registerIpc(){
     sendUI('monitor-access-changed',result);
     return result;
   });
-  registerMemoryIpc({ipcMain,dialog,window:()=>win,authorise:fromAnnotationUI,memory,error:memoryError,withFileDialog:island.withFileDialog});
   ipcMain.handle('annotations-settings',e=>{fromAnnotationUI(e);return annotations.status();});
   ipcMain.handle('annotations-configure',(e,patch)=>{fromAnnotationUI(e);const result=annotations.configure(patch);store.settings({annotations:result.settings});sendUI('settings-changed',store.data.settings);return result;});
   ipcMain.handle('annotations-clear',e=>{fromAnnotationUI(e);annotations.clearImmediate('cleared by user');return {cleared:true};});
@@ -303,6 +299,7 @@ else app.whenReady().then(async()=>{
       .catch(error=>sendUI('diagnostic','Could not clear retired assistant data: '+error.message));
   }
   store=new StateStore(app.getPath('userData'));
+  const startupConversation=require('./chat-startup').beginApplicationConversation(store,nativeEngine);
   await require('./control/word-answer-images').pruneAnswerImages(
     path.join(app.getPath('userData'),'native-state','answer-visuals'),store.data.chats)
     .catch(error=>console.warn('Could not prune saved answer images:',error.message));
@@ -335,8 +332,6 @@ else app.whenReady().then(async()=>{
   registerUpdateIpc({ipcMain,updates,getWindow:()=>win,shell:{openExternal:openPreferredWebLink}});
   updates.on('change',state=>sendUI('updates-state',state));updates.start();
   if(store.data.settings.assistantProvider!=='heyclicky')store.settings({assistantProvider:'heyclicky'});
-  // Every app launch starts a clean conversation; saved history stays available.
-  store.newChat();
   desktopTimer=new DesktopTimer({file:path.join(app.getPath('userData'),'island-timer.json')});
   desktopTimer.on('change',timer=>{if(timer?.status!=='finished')timerAlarm.stop();refreshIslandCards();sendUI('timer-changed',timer);});
   desktopTimer.on('error',error=>sendUI('diagnostic','Timer: '+error.message));
@@ -402,7 +397,6 @@ else app.whenReady().then(async()=>{
       return new Promise(resolve=>{pendingApprovals.set(id,{id,resolve});sendUI('approval',{id,reason:`Allow C.O.D.Y to perform ${action}?`,command:summary});island.show();});
     }
   });
-  try{memory=new MemoryService({directory:path.join(app.getPath('userData'),'memory'),cipher:safeStorage});}catch(error){memoryError=error.message;}
   registerIpc();
   controller.plezy={play:title=>nativeEngine.request('plezy-play',{title})};
   controller.proofread=async target=>{if(!target)target=(await nativeEngine.request('text-capture',{clientPid:process.pid})).target;if(!target)throw Error('Click the text box, then hold your voice shortcut and say “spell check this”. The box must expose editable text.');return nativeEngine.request('proofread',{target});};
@@ -411,7 +405,13 @@ else app.whenReady().then(async()=>{
   controller.nativeAudio={set:level=>nativeEngine.request("audio-set",{level}),mute:muted=>nativeEngine.request("audio-mute",{muted})};
   controller.nativeKeyboard=(text,words)=>nativeEngine.request('keyboard-entry',{text,words});
   rps=new RockPaperScissors();rps.on("change",state=>{sendUI("rps-state",state);refreshIslandCards();});
-  screenCapture=new ScreenCapture({BrowserWindow,ipcMain,desktopCapturer,screen,clipboard,nativeImage,shell,pictures:path.join(app.getPath('pictures'),'C.O.D.Y'),videos:path.join(app.getPath('videos'),'C.O.D.Y'),annotations,monitorAccess});
+  screenCapture=new ScreenCapture({BrowserWindow,ipcMain,desktopCapturer,screen,clipboard,nativeImage,shell,dialog:{showSaveDialog:(...args)=>island.withFileDialog(()=>dialog.showSaveDialog(...args))},getWindow:()=>win,
+    withCaptureUI:async action=>{island.setCaptureUIActive(true);try{return await action();}finally{island.setCaptureUIActive(false);}},
+    captureContext:()=>nativeEngine.request('screenshot-context'),
+    neutralWindow:async(window,enabled)=>{
+      if(enabled)await nativeEngine.request('text-client',{clientPid:process.pid,islandWindow:win.getNativeWindowHandle().readBigUInt64LE().toString()});
+      return nativeEngine.request('drawing-neutral-window',{window:window.getNativeWindowHandle().readBigUInt64LE().toString(),enabled});
+    },pictures:path.join(app.getPath('pictures'),'C.O.D.Y'),videos:path.join(app.getPath('videos'),'C.O.D.Y'),annotations,monitorAccess});
   controller.captureDisplay=id=>screenCapture.frameSource(id);
   let lastSavedCapture=null;screenCapture.on('change',state=>{sendUI('capture-state',state);refreshIslandCards();if(state.status==='starting')island.collapse();if(state.status==='saved'&&state.savedPath!==lastSavedCapture){lastSavedCapture=state.savedPath;showQuickCard({kind:'utility',text:'Recording saved',detail:'Click to open',icon:'camera',captureKind:'recording'});}if(state.status==='error')showQuickCard({kind:'utility',text:'Recording error',detail:state.error,icon:'circle-alert'});});
   monitors=new IslandMonitors({settingsFile:path.join(app.getPath('userData'),'island-monitors.json'),weather,readDesktopFrames:()=>nativeEngine.request('desktop-frames'),fetcher:(url,options)=>require('electron').net.fetch(url,options)});
@@ -455,12 +455,9 @@ else app.whenReady().then(async()=>{
   }});
   void attachments.prunePastes();
   nativeBindings=installNativeIpc({
+    readyConversation:startupConversation.ensureReady,
     prepareWordImages:images=>require('./control/word-answer-images').prepareAnswerImages(images,{
       directory:path.join(app.getPath('userData'),'native-state','answer-visuals'),nativeImage}),
-    localMemoryOnly,saveLocalMemory:text=>{
-      if(!memory)throw Error(memoryError||'Local memory is unavailable.');
-      return memory.saveLocal(text);
-    },
     isMicrophoneMuted:()=>island.preferences().microphoneMuted===true,ipcMain,engine:nativeEngine,store,sendUI,controller,chooseWorkingFolder:async()=>{const result=await dialog.showOpenDialog(win,{properties:["openDirectory","createDirectory"],title:"Choose the background task workspace"});return result.canceled?null:result.filePaths[0];},getState,getWindow:()=>win,utilities:islandUtilities,rps,capture:screenCapture,attachments,onTasks:value=>{nativeTasks=value;refreshIslandCards();},captureTextEnabled:()=>{const permissions=controller.permissions();return permissions.enabled&&permissions.keyboardMouse&&permissions.uiAutomation;},chooseFiles:async()=>{const result=await dialog.showOpenDialog(win,{title:"Attach files to C.O.D.Y.",properties:["openFile","multiSelections"]});return result.canceled?[]:result.filePaths;},showFiles:()=>island.show(),fileDragging:value=>island.setFileDragActive(value),showApprovals:()=>island.show(),cancelLocalApprovals:()=>{for(const [id,request]of pendingApprovals){if(request.resolve){pendingApprovals.delete(id);request.resolve(false);sendUI('approval-resolved',id);}}}});
   if(!store.data.settings.nativeHeyClickyGui){store.data.settings.nativeHeyClickyGui=true;store.settings({voiceAutoSpeak:true,assistantProvider:"heyclicky"});}
   createWindow();createTray();
@@ -585,6 +582,7 @@ else app.whenReady().then(async()=>{
   if(process.argv.includes("--verify-native-ui")||process.argv.includes("--verify-native-mic"))void require("../../../tools/verify-original-gui.cjs")({win,island,store,engine:nativeEngine});
   nativeEngine.on('connected',()=>{
     void (async()=>{
+      await startupConversation.ensureReady();
       await nativeEngine.request('microphone-mute',{muted:island.preferences().microphoneMuted===true});
       const status=await nativeEngine.refresh();
       const islandWindow=win&&!win.isDestroyed()?win.getNativeWindowHandle().readBigUInt64LE().toString():'';
@@ -613,5 +611,5 @@ app.on('before-quit',event=>{if(screenCapture?.active&&!captureQuitReady){event.
     if(!rgbQuitPending){rgbQuitPending=true;void rgbLighting.close().catch(error=>console.error(error)).finally(()=>{rgbQuitReady=true;app.quit();});}
     return;
   }
-  stickyNotes?.close();whatsappWeb?.close();updates?.close();trayMenu?.close();wakeListener?.close();controlOverlay?.close();nativeEngine.close();monitors?.close();quitting=true;memory?.close();annotations?.close();scene?.close();captures?.clear();clearTimeout(quickCardExpiry);timerAlarm.stop();spotify?.close();desktopTimer?.close();stopPushToTalk();island.stop();speech?.cancel();for(const request of pendingApprovals.values()){try{request.resolve(false);}catch{}}void firefoxBridge?.close();});
+  stickyNotes?.close();whatsappWeb?.close();updates?.close();trayMenu?.close();wakeListener?.close();controlOverlay?.close();nativeEngine.close();monitors?.close();quitting=true;annotations?.close();scene?.close();captures?.clear();clearTimeout(quickCardExpiry);timerAlarm.stop();spotify?.close();desktopTimer?.close();stopPushToTalk();island.stop();speech?.cancel();for(const request of pendingApprovals.values()){try{request.resolve(false);}catch{}}void firefoxBridge?.close();});
 app.on('window-all-closed',()=>{if(quitting&&process.platform!=='darwin')app.quit();});

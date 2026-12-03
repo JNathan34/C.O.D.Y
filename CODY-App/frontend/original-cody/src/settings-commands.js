@@ -3,12 +3,12 @@
 const {commandText}=require('./command-text');
 
 const tabs=new Map(Object.entries({
-  general:'general',memory:'memory',voice:'voice',audio:'voice',playback:'voice',
+  general:'general',voice:'voice',audio:'voice',playback:'voice',
   microphone:'microphone',appearance:'appearance',accessibility:'accessibility',shortcuts:'shortcuts',
   keyboard:'shortcuts',cursor:'cursor',behaviour:'behaviour',behavior:'behaviour',plugins:'integrations',
   agents:'agents',permissions:'permissions',updates:'updates',developer:'developer'
 }));
-const viewOnly=new Map(Object.entries({'audio output':'Audio output','output device':'Audio output','microphone device':'Microphone','speech speed':'Speech speed','push to talk':'Push to talk','check for updates':'Check for updates','automatic updates':'Check automatically','local memory only':'Local memory only','agent folder':'Agent folder','allow agent usage':'Allow agent usage','enable computer control':'Enable computer control','access level':'Access level'}));
+const viewOnly=new Map(Object.entries({'audio output':'Audio output','output device':'Audio output','microphone device':'Microphone','speech speed':'Speech speed','push to talk':'Push to talk','check for updates':'Check for updates','automatic updates':'Check automatically','agent folder':'Agent folder','allow agent usage':'Allow agent usage','enable computer control':'Enable computer control','access level':'Access level'}));
 const options=values=>({values,convert:value=>values.includes(value)?value:undefined});
 function percent({min,max,step=1,choices,divisor=1}){
   return {

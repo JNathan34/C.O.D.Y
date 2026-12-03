@@ -74,9 +74,13 @@ class StickyNotes{
     window.webContents.on('render-process-gone',()=>this.diagnostic('A sticky note stopped responding. Its saved text will return when Cody restarts.'));
     window.on('close',event=>{if(!this.closed){event.preventDefault();this.remove(entry);}});
     window.on('closed',()=>{this.windows.delete(note.id);void this.neutralWindow(entry.handle,false).catch(()=>{});});
-    const remember=()=>{if(this.closed||window.isDestroyed())return;note.bounds=window.getBounds();this.schedule();};
-    window.on('move',()=>{remember();this.reposition(entry);});window.on('resize',remember);
-    window.on('moved',()=>this.reposition(entry));window.on('resized',()=>this.reposition(entry));
+    const remember=()=>{if(this.closed||window.isDestroyed()||entry.repositioning)return;note.bounds=window.getBounds();this.schedule();};
+    window.on('will-move',()=>{entry.dragging=true;});window.on('will-resize',()=>{entry.resizing=true;});
+    // Let the native drag cross monitor boundaries. Clamping each intermediate
+    // move fights Windows and can pull the note back before the drop completes.
+    window.on('move',remember);window.on('resize',remember);
+    const dropped=()=>{entry.dragging=entry.resizing=false;remember();this.reposition(entry);};
+    window.on('moved',dropped);window.on('resized',dropped);
     try{
       await window.loadFile(this.page);
       await this.neutralWindow(entry.handle,true);
@@ -93,9 +97,13 @@ class StickyNotes{
   }
   reposition(entry){
     if(entry.window.isDestroyed())return;
+    if(entry.repositioning||entry.dragging||entry.resizing)return;
     const bounds=placeNote(entry.window.getBounds(),this.displays(),this.primary());
     if(!bounds){entry.window.hide();return;}
-    if(Object.keys(bounds).some(key=>bounds[key]!==entry.window.getBounds()[key]))entry.window.setBounds(bounds,false);
+    if(Object.keys(bounds).some(key=>bounds[key]!==entry.window.getBounds()[key])){
+      entry.repositioning=true;
+      try{entry.window.setBounds(bounds,false);}finally{entry.repositioning=false;}
+    }
     entry.note.bounds=bounds;this.schedule();
     if(entry.ready&&!entry.window.isVisible())entry.window.showInactive();
   }
@@ -109,7 +117,9 @@ class StickyNotes{
   }
   async syncNeutral(){for(const entry of this.windows.values())if(!entry.window.isDestroyed())await this.neutralWindow(entry.handle,true);}
   close(){
-    if(this.closed)return;this.closed=true;this.save();
+    if(this.closed)return;
+    for(const {window,note} of this.windows.values())if(!window.isDestroyed())note.bounds=window.getBounds();
+    this.closed=true;this.save();
     for(const {window} of this.windows.values())if(!window.isDestroyed())window.destroy();
     this.ipcMain.removeHandler('sticky-note:read');this.ipcMain.removeListener('sticky-note:write',this.write);this.ipcMain.removeListener('sticky-note:close',this.removeListener);
   }

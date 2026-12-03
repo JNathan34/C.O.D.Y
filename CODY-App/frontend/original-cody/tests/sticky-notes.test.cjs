@@ -75,3 +75,22 @@ test('restricted or removed monitors move notes into permitted work areas',async
   const small={id:9,workArea:{x:-800,y:0,width:600,height:400}};monitors([small]);await notes.reconcile();
   assert.equal(win.visible,true);assert.ok(win.bounds.x>=-800&&win.bounds.x+win.bounds.width<=-200);
 });
+
+test('dragging crosses monitor gaps without snapping back and saves the completed drop',async t=>{
+  const {notes,windows,monitors,options}=setup(t);
+  const second={id:2,workArea:{x:1800,y:-100,width:1200,height:900}};
+  monitors([display,second]);await notes.create();const win=windows[0];
+  win.emit('will-move');win.bounds={...win.bounds,x:1630,y:100};win.emit('move');
+  await notes.reconcile();assert.equal(win.bounds.x,1630,'reconciliation must not fight an active native drag');
+  win.bounds={x:1900,y:80,width:300,height:280};win.emit('move');win.emit('moved');
+  notes.save();assert.deepEqual(JSON.parse(fs.readFileSync(options.file,'utf8')).notes[0].bounds,win.bounds);
+  assert.equal(win.bounds.x,1900);
+});
+
+test('notes constrain only the final drop and flush the latest native bounds at shutdown',async t=>{
+  const {notes,windows,options}=setup(t);await notes.create();const win=windows[0];
+  win.emit('will-move');win.bounds={x:-80,y:-40,width:300,height:280};win.emit('move');assert.equal(win.bounds.x,-80);
+  win.emit('moved');assert.deepEqual(win.bounds,{x:0,y:0,width:300,height:280});
+  win.bounds={x:480,y:230,width:360,height:300};notes.close();
+  assert.deepEqual(JSON.parse(fs.readFileSync(options.file,'utf8')).notes[0].bounds,win.bounds);
+});

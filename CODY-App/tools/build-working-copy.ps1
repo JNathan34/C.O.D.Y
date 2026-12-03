@@ -17,6 +17,7 @@ if ($retiredRuntime -ne [IO.Path]::GetFullPath((Join-Path $reworkRoot 'run\curre
 if (Test-Path -LiteralPath $retiredRuntime) { Remove-Item -LiteralPath $retiredRuntime -Recurse -Force }
 Copy-Item -LiteralPath .\work\Cody.Engine\bin\Debug\net9.0-windows10.0.22621.0\HeyClicky.dll -Destination (Join-Path $runtime 'HeyClicky.dll') -Force
 Copy-Item -LiteralPath .\work\Cody.Core\bin\Debug\net9.0-windows10.0.22621.0\HeyClicky.Core.dll -Destination (Join-Path $runtime 'HeyClicky.Core.dll') -Force
+Copy-Item -LiteralPath .\work\Cody.Drawing\bin\Debug\net9.0-windows10.0.22621.0\HeyClicky.Drawing.dll -Destination (Join-Path $runtime 'HeyClicky.Drawing.dll') -Force
 node (Join-Path $PSScriptRoot 'sync-wake-runtime.cjs')
 if ($LASTEXITCODE -ne 0) { throw 'Wake runtime synchronization failed.' }
 node (Join-Path $PSScriptRoot 'patch-drawing-tracking.cjs')

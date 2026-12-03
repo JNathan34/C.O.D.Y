@@ -37,7 +37,10 @@ class SceneWindow extends EventEmitter{
   const run=async()=>{
    if(generation!==this.generation||signal?.aborted)throw Error('stale_turn: 3D rendering cancelled');
    const window=await this.create(scene.viewport);if(generation!==this.generation)throw Error('stale_turn: viewport was replaced');
-   const {displayId,...bounds}=scene.viewport;window.setBounds(bounds,false);const revision=++this.revision;this.lastIds=scene.models.map(model=>model.id);
+   const {displayId,...bounds}=scene.viewport;
+   const placement=scene.viewportRevision??JSON.stringify(bounds);
+   if(this.appliedPlacement!==placement){window.setBounds(bounds,false);this.appliedPlacement=placement;}
+   const revision=++this.revision;this.lastIds=scene.models.map(model=>model.id);
    const pending=new Promise((resolve,reject)=>{const timer=setTimeout(()=>{this.pending.delete(revision);reject(Error('timeout: 3D renderer did not acknowledge'));},this.timeoutMs);this.pending.set(revision,{resolve,reject,timer,ids:this.lastIds});});
    window.webContents.send('scene:state',{...scene,revision});window.showInactive();window.moveTop();return pending;
   };
@@ -51,7 +54,7 @@ class SceneWindow extends EventEmitter{
   };
   const pending=this.queue.then(run);this.queue=pending.catch(()=>{});return pending;
  }
- reset(){this.generation++;this.readyReject?.(Error('renderer_unavailable: 3D scene reset'));for(const entry of this.pending.values()){clearTimeout(entry.timer);entry.reject(Error('renderer_unavailable: 3D scene reset'));}this.pending.clear();const window=this.window;this.window=null;if(window&&!window.isDestroyed()){window.hide();window.destroy();}}
+ reset(){this.generation++;this.appliedPlacement=undefined;this.readyReject?.(Error('renderer_unavailable: 3D scene reset'));for(const entry of this.pending.values()){clearTimeout(entry.timer);entry.reject(Error('renderer_unavailable: 3D scene reset'));}this.pending.clear();const window=this.window;this.window=null;if(window&&!window.isDestroyed()){window.hide();window.destroy();}}
  close(){this.reset();this.ipcMain.removeListener('scene:ready',this.readyListener);this.ipcMain.removeListener('scene:ack',this.ackListener);this.ipcMain.removeListener('scene:changed',this.changedListener);}
 }
 module.exports={SceneWindow};

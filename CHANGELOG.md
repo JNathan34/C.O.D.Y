@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.15.42 — 3 December 2026
+
+- Complete annotated screenshot saving for [#39](https://github.com/JNathan34/C.O.D.Y/issues/39): include native drawings over visible document content, choose a PNG destination, capture a window or drag-selected region, and preserve active drawings. Respect monitor permissions and physical pixel coordinates across display crops.
+
+- Complete fresh-chat startup for [#57](https://github.com/JNathan34/C.O.D.Y/issues/57): select an empty conversation once per application launch and reset the native session before its first typed/voice turn. Reuse unused empty chats, preserve attachment drafts and full history, and keep the current chat when reopening the Island or tray.
+- Keep dragged drawing cards at the release position by clearing their temporary preview offset before applying the saved move. Preserve sticky-note positions across monitor crossings, shutdown and restart; stop routine 3D refreshes from resetting a manually moved viewport. Build and package the repaired drawing library from source.
+- Remove the local memory system: the Memory settings page, saved-note database code, import/export and remember-local commands. Remove the local-memory-only mode and its AI/agent/Word restrictions; old marker files no longer pause requests. Existing chat history and previously stored files are left untouched.
+- Add Word deletion for selected/highlighted text, the current paragraph and numbered paragraph ranges, plus exact replacement with quoted text. Bind rewrites to the requested section, preserve paragraph styles and refuse truncated source text. Keep paragraph targets stable across deletion batches, validate targets before editing, and group changes into one Word Undo.
+- Focus the Island window, web contents and message composer immediately when opening chat, so early typing goes into C.O.D.Y. instead of the document behind it. Remove the delayed focus that could interrupt a later click during the opening animation.
+- Recognize “spell check this message”, “spell check that message for me”, and draft/highlighted-text variants as direct corrections of the original field.
+- Accept natural alternatives such as “check this for spelling mistakes”, “fix the typos in my draft”, “give this a spell check”, and “spell check what I just wrote”, including polite requests and hyphenated spell-check/proof-read.
+- Preserve the selected range when opening C.O.D.Y. and support native Windows edit selections alongside accessibility text ranges.
+- Recover the original editable field and selection when C.O.D.Y. takes focus during text entry. Wait for Windows activation to settle, and stop on changed targets or interrupted typing.
+- Treat explicit proofreading and rewriting requests as replacement operations when computer control types their results, preventing corrected text from being appended to the selection.
+
 ## 0.15.39 — 22 November 2026
 
 - Bundle the OpenRGB lighting helper with C.O.D.Y. and start it when needed.

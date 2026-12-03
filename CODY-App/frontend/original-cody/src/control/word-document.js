@@ -3,6 +3,7 @@ const path=require('node:path');
 const fs=require('node:fs');
 const os=require('node:os');
 const {runPowerShell,psQuote}=require('./windows');
+const {parseTextEdit,revisionTarget,validateTextTarget}=require('./word-text-edits');
 
 const STYLES=new Set(['normal','title','heading1','heading2','label']);
 const ALIGNMENTS=new Set(['left','center','right','justify']);
@@ -12,9 +13,10 @@ const SCRIPT=path.join(__dirname,'../../windows/word-document.ps1').replace('app
 
 function wordIntent(text,selected=false,pending=false){
   if(selected||pending)return true;
+  if(parseTextEdit(text)||revisionTarget(text))return true;
   if(/\b(?:picture|photo|image)\b.*\b(?:wrap|top right|right side)\b|\b(?:move|put)\b.*\b(?:new|next) page\b|\bformat\b.*\b(?:explanations|paragraphs|labels|spacing)\b/i.test(text))return true;
   return /\b(?:Word (?:doc(?:ument)?|file|window|app)|(?:in|into|using|with|Microsoft) Word|(?:edit|format|save|open) Word|(?:this|my|the|current|open) doc(?:ument)?)\b/i.test(text)&&
-    /\b(?:make|create|write|type|draft|compose|introduce|revise|rewrite|edit|format|read|show|summarise|summarize|put|insert|add|append|layout|lay out|picture|photo|wrap|export|save|open)\b/i.test(text);
+    /\b(?:make|create|write|type|draft|compose|introduce|revise|rewrite|rephrase|reword|shorten|expand|simplify|delete|remove|erase|clear|replace|edit|format|read|show|summarise|summarize|put|insert|add|append|layout|lay out|picture|photo|wrap|export|save|open)\b/i.test(text);
 }
 
 function formatting(step){
@@ -61,11 +63,11 @@ function validatePlan(plan,{images=[],paths=[],allowSave=false}={}){
         if(step.type==='paragraph')output.style=step.style??'normal';
         Object.assign(output,formatting(step));
         if(step.type==='replace'){
-          if(step.paragraph!==undefined){
-            if(!Number.isInteger(step.paragraph)||step.paragraph<1||step.paragraph>120)throw Error('Invalid paragraph number.');
-            output.paragraph=step.paragraph;
-          }
+          Object.assign(output,validateTextTarget(step));
         }
+        break;
+      case 'delete':
+        Object.assign(output,validateTextTarget(step));
         break;
       case 'format':case 'select':
         if(!SCOPES.has(step.scope))throw Error('Choose the Word text to format.');
@@ -128,6 +130,8 @@ function requestedPaths(text,files=[]){
 }
 
 function directPlan(text,files=[]){
+  const textEdit=parseTextEdit(text);
+  if(textEdit)return validatePlan(textEdit);
   text=text.trim().replace(/^(?:(?:hey\s+)?cody[,\s]+|(?:can|could|would) you\s+|please\s+)+/i,'');
   const selection=/\b(?:selected|selection)\b/i.test(text)?'selection':'paragraph';
   let match;

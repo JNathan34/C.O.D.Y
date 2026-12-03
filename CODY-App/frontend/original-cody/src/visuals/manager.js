@@ -4,7 +4,7 @@ const schema=require('./schema');
 const {compose}=require('./procedural');
 class SceneManager extends EventEmitter{
  constructor({adapter,screen,assets,settings={}}){
-  super();Object.assign(this,{adapter,screen,assets});this.settings=schema.settings(settings);this.models=new Map();this.selected=null;this.scope='gui';this.generation=0;this.serial=Promise.resolve();this.name='Desktop scene';this.viewport=null;this.speechPhase='finished';this.paused=false;
+  super();Object.assign(this,{adapter,screen,assets});this.settings=schema.settings(settings);this.models=new Map();this.selected=null;this.scope='gui';this.generation=0;this.serial=Promise.resolve();this.name='Desktop scene';this.viewport=null;this.viewportRevision=0;this.speechPhase='finished';this.paused=false;
   adapter.on?.('changed',change=>this.interaction(change));adapter.on?.('lost',reason=>this.clearImmediate(reason));
  }
  displays(){return this.screen.getAllDisplays().map(d=>({id:String(d.id),bounds:{...d.bounds},workArea:{...(d.workArea||d.bounds)},scaleFactor:d.scaleFactor}));}
@@ -24,7 +24,7 @@ class SceneManager extends EventEmitter{
   const [rootId,partId]=id.split(':'),root=models.get(rootId);if(!root)throw Error('target_not_found: model ID was not found');
   const target=partId?root.parts?.find(part=>part.id===partId):root;if(!target)throw Error('target_not_found: model part was not found');return {root,target};
  }
- snapshot(){return {models:[...this.models.values()],selected:this.selected,viewport:this.viewport,name:this.name,animations:this.settings.animations,speechPhase:this.speechPhase,scopeId:this.scope};}
+ snapshot(){return {models:[...this.models.values()],selected:this.selected,viewport:this.viewport,viewportRevision:this.viewportRevision,name:this.name,animations:this.settings.animations,speechPhase:this.speechPhase,scopeId:this.scope};}
  async render(signal){
   if(!this.models.size){this.adapter.reset();return {rendered:true,meshes:0};}
   if(!this.viewport)this.viewport=this.placement();
@@ -42,8 +42,8 @@ class SceneManager extends EventEmitter{
    let targetId=args.id;
    try{
     if(action==='scene.clear'){this.models.clear();this.selected=null;}
-    else if(action==='scene.create'){if(args.name)this.name=args.name;this.viewport=this.placement(args);}
-    else if(action==='scene.move')this.viewport=this.placement(args);
+    else if(action==='scene.create'){if(args.name)this.name=args.name;this.viewport=this.placement(args);this.viewportRevision++;}
+    else if(action==='scene.move'){this.viewport=this.placement(args);this.viewportRevision++;}
     else if(['model.createPrimitive','model.create','model.generate','model.load'].includes(action)){
      if(this.models.has(args.id))throw Error('validation_failed: model ID already exists; mutate it by ID instead');
      if(this.models.size>=this.settings.maxModels)throw Error('validation_failed: model count limit reached');
@@ -94,7 +94,7 @@ class SceneManager extends EventEmitter{
  configure(patch){const previous=this.settings;this.settings=schema.settings(patch,this.settings);try{
   const count=[...this.models.values()].reduce((sum,model)=>sum+(model.parts?.length||model.asset?.meshes||1),0);
   if(!this.settings.enabled||this.models.size>this.settings.maxModels||count>this.settings.maxParts)this.clearImmediate('3D disabled or limit changed');
-  else if(this.models.size){const displayId=this.displays().some(display=>display.id===this.settings.displayId)?this.settings.displayId:'primary';if(['displayId','width','height'].some(key=>Object.hasOwn(patch,key)))this.viewport=this.placement({displayId,width:this.settings.width,height:this.settings.height});if(!this.settings.animations)this.cancelAnimations();void this.queueRender();}
+  else if(this.models.size){const displayId=this.displays().some(display=>display.id===this.settings.displayId)?this.settings.displayId:'primary';if(['displayId','width','height'].some(key=>Object.hasOwn(patch,key))){this.viewport=this.placement({displayId,width:this.settings.width,height:this.settings.height});this.viewportRevision++;}if(!this.settings.animations)this.cancelAnimations();void this.queueRender();}
   return this.status();
  }catch(error){this.settings=previous;throw error;}}
  clearImmediate(reason='cleared'){this.generation++;this.models.clear();this.selected=null;this.viewport=null;this.adapter.reset();this.emit('change',this.status());this.emit('cleared',reason);}

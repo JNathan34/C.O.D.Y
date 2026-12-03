@@ -291,7 +291,6 @@ public sealed class RealStack : IAsyncDisposable
 			CodyAgentUsage.Load();
 			core.Http.WorkerRequestPolicy = request =>
 			{
-				CodyMemoryPolicy.CheckWorkerRequest(request);
 				CodyAgentUsage.CheckWorkerRequest(request);
 			};
 			agentRuntimeOptions.EnableRoutines = false;
@@ -592,7 +591,7 @@ public sealed class RealStack : IAsyncDisposable
 
 	internal void PrewarmAgents()
 	{
-		if (!CodyAgentUsage.Enabled || CodyMemoryPolicy.LocalOnly)
+		if (!CodyAgentUsage.Enabled)
 			return;
 		if (CodyEngineBridge.EngineMode)
 			Agents.Routines.Start();

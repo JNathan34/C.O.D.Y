@@ -253,6 +253,10 @@ public static class CodyEngineBridge
                     case "model-drag-test":if(!zoomFixture&&!CodyModelDrag.Active)throw new InvalidOperationException("Create the local model fixture first.");return new{accepted=CodyModelZoom.DragForTest(Text("action"),request.GetProperty("x").GetInt32(),request.GetProperty("y").GetInt32(),request.TryGetProperty("ctrl",out var ctrl)&&ctrl.ValueKind==JsonValueKind.True)};
                     case "legacy-shell-test":return host.Dock?.VerifyEngineShellHidden() ?? throw new InvalidOperationException("Task services are not ready.");
                     case "drawing-controls-state":return await CodyDrawingControls.Snapshot(host);
+                    case "screenshot-context":return CodyScreenshot.Context();
+                    case "drawing-controls-test-drop":
+                        if(!zoomFixture)throw new InvalidOperationException("Create the local drawing fixture first.");
+                        return await CodyDrawingControls.CardDropForTest(host,request.TryGetProperty("dx",out var dropX)?dropX.GetDouble():0,request.TryGetProperty("dy",out var dropY)?dropY.GetDouble():0);
                     case "drawing-controls-test-continuation":
                         if(!zoomFixture)throw new InvalidOperationException("Create the local drawing fixture first.");
                         var rememberContinuationProbe=CodyDrawingFollow.RememberCapture();
@@ -379,11 +383,6 @@ public static class CodyEngineBridge
                         Consent.Decide(Text("approvalId"),Text("decision"));return new { answered=true };
                     case "status":
                         return new { engineDirectory=AppContext.BaseDirectory,processId=Environment.ProcessId,dataDirectory=AppPaths.Root,stateDirectory=CodyPaths.StateRoot,recognitionLanguage = RecognitionLanguage, automaticUpdatesEnabled = AutomaticUpdatesEnabled, signedIn = host.Services.Auth.IsSignedIn, state = cachedSpeaking ? "Responding" : session.State.ToString(), cachedPlaybacks, customSpeech, voice = host.Real.Core.Settings.Read(s => s.VoiceIdentifier), speed = host.Real.Core.Settings.Read(s => s.SpeechSpeed), voiceReplies = host.Services.Settings.LibraryModeEnabled, audioPlaybackStarts = session.AudioPlaybackBeganCount };
-                    case "memory-mode-state": return new { localOnly = CodyMemoryPolicy.LocalOnly };
-                    case "memory-mode-configure":
-                        if(customSpeech || cachedSpeaking)throw new InvalidOperationException("Finish the current voice session before changing memory mode.");
-                        CodyMemoryPolicy.Configure(host,request.GetProperty("localOnly").GetBoolean());
-                        return new { localOnly = CodyMemoryPolicy.LocalOnly };
                     case "speech-subtitles-configure":
                         bool enableSubtitles = request.GetProperty("enabled").GetBoolean();
                         if (enableSubtitles != speechSubtitlesEnabled)
@@ -403,7 +402,6 @@ public static class CodyEngineBridge
                             maximumCharacters: previewAttachment ? 1600 : HeyClicky.Core.Documents.DocumentText.MaximumCharacters);
                         return new { context = content.Context };
                     case "submit":
-                        if(CodyMemoryPolicy.LocalOnly)throw new InvalidOperationException(CodyMemoryPolicy.BlockedMessage);
                         StopSpeech();
                         if (!host.Services.Auth.IsSignedIn) throw new InvalidOperationException("Sign in to HeyClicky first.");
                         if (session.State != VoiceState.Idle) throw new InvalidOperationException("A native turn is already active.");
@@ -412,7 +410,6 @@ public static class CodyEngineBridge
                         string capabilityId = Text("capabilityId");
                         var capability = capabilityId.Length == 0 ? null : await CodyMentions.Resolve(host, capabilityId);
                         if (session.State != VoiceState.Idle) throw new InvalidOperationException("A native turn is already active.");
-                        if (CodyMemoryPolicy.LocalOnly) throw new InvalidOperationException(CodyMemoryPolicy.BlockedMessage);
                         turn = Text("turn", id);
                         bool speak = request.TryGetProperty("speak", out var speakValue) ? speakValue.GetBoolean() : host.Services.Settings.LibraryModeEnabled;
                         CodyDrawingScope.ForRequest(text);
@@ -457,7 +454,7 @@ public static class CodyEngineBridge
                         if(voiceStart!=voiceStartGeneration)return new { listening=false };
                         turn = Text("turn", id);
                         wakeAudioTurn=null;
-                        utilityOnly = CodyMemoryPolicy.LocalOnly || (request.TryGetProperty("utilityOnly", out var onlyUtility) && onlyUtility.GetBoolean());
+                        utilityOnly = request.TryGetProperty("utilityOnly", out var onlyUtility) && onlyUtility.GetBoolean();
                         lastTranscript = routedUtility = null;
                         byte[] audioPrefix=Array.Empty<byte>();
                         if(request.TryGetProperty("audioPrefix",out var prefixAudio)){

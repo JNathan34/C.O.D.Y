@@ -160,7 +160,7 @@ internal static class CodyAccessibilityInput
             else if(pattern==null&&original!=null)
             {
                 nint handle=new(Int(field,30020));
-                if(TryReadEditSelection(handle,original,out int start,out int end))
+                if(CodyEditSelection.TryRead(handle,original.Length,out int start,out int end))
                 {
                     selection=(original[..start],original[start..end],original[end..]);
                     if(!replace&&start!=end)
@@ -210,24 +210,6 @@ internal static class CodyAccessibilityInput
         },valid,TimeSpan.FromSeconds(8)+TimeSpan.FromMilliseconds(text.Length*75));
     }
 
-    private static bool TryReadEditSelection(nint window,string value,out int start,out int end)
-    {
-        start=end=0;
-        if(window==0)return false;
-        var name=new StringBuilder(128);
-        GetClassName(window,name,name.Capacity);
-        string control=name.ToString();
-        if(!control.Equals("Edit",StringComparison.OrdinalIgnoreCase) &&
-           !control.StartsWith("WindowsForms10.EDIT.",StringComparison.OrdinalIgnoreCase) &&
-           !control.StartsWith("RichEdit",StringComparison.OrdinalIgnoreCase))return false;
-        return ReadEditSelection(window,0xB0,out start,out end,2,300,out _)!=0 &&
-            start>=0&&end>=start&&end<=value.Length;
-    }
-
-    [DllImport("user32.dll",CharSet=CharSet.Unicode)]
-    private static extern int GetClassName(nint window,StringBuilder name,int capacity);
-    [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW")]
-    private static extern nint ReadEditSelection(nint window,uint message,out int start,out int end,uint flags,uint timeout,out nint result);
     [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW")]
     private static extern nint SendEditSelection(nint window,uint message,nint start,nint end,uint flags,uint timeout,out nint result);
     internal static Task<Result> Shortcut(nint root,string chord,Func<bool> valid)=>Run((automation,act)=>{

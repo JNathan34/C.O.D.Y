@@ -323,6 +323,47 @@ internal static class CodyDrawingControls
         }));}catch(Exception ex){Volatile.Write(ref state.Queued,0);error=ex.GetBaseException().Message;}
     }
     internal static void CloseForTest(AppHost host)=>Invoke(host.Real.Canvas,"SimulateCard",-1,"close",0f,0f);
+    internal static Task<object> CardDropForTest(AppHost host,double dx=0,double dy=0)
+    {
+        var result=new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var canvas=host.Real.Canvas;
+        Invoke(canvas,"PostToDrawingThread",(Action)(()=>{
+            try{
+                object engine=Field(canvas,"engine"),painter=Field(canvas,"painter"),controls=Field(canvas,"cardHandles");
+                object card=((IEnumerable)InvokeResult(engine,"DraggableCards")).Cast<object>().First();
+                if(dx!=0||dy!=0){
+                    int[] ids=(int[])Property(card,"Units");
+                    Invoke(painter,"BeginCardDrag",ids);
+                    Invoke(painter,"MoveCardDrag",new Vector2((float)dx,(float)dy));
+                    var dragType=controls.GetType().GetNestedType("Drag",BindingFlags.NonPublic);
+                    object drag=Activator.CreateInstance(dragType,true);
+                    dragType.GetField("Card",Members).SetValue(drag,card);
+                    dragType.GetField("Offset",Members).SetValue(drag,new Vector2((float)dx,(float)dy));
+                    controls.GetType().GetField("drag",Members).SetValue(controls,drag);
+                    Invoke(controls,"EndDrag");
+                    card=((IEnumerable)InvokeResult(engine,"DraggableCards")).Cast<object>().First();
+                }
+                var nodes=(IDictionary)Field(painter,"unitNodes");
+                var origins=new Dictionary<int,Vector2>();
+                void Read(object node){
+                    if(node==null)return;
+                    string kind=Field(node,"Kind")?.ToString();
+                    if(CodyDrawingControlState.IsDrawable(kind)&&Field(node,"Unit") is int unit){
+                        var point=Vector2.Zero;
+                        for(object current=node;current!=null;current=Field(current,"Parent")){
+                            var visual=(Visual)Field(current,"Visual");
+                            point=point*new Vector2(visual.Scale.X,visual.Scale.Y)+new Vector2(visual.Offset.X,visual.Offset.Y);
+                        }
+                        origins[unit]=point;
+                    }
+                    if(Field(node,"Children") is IEnumerable children)foreach(object child in children)Read(child);
+                }
+                foreach(int id in (int[])Property(card,"Units"))Read(nodes[id]);
+                result.TrySetResult(new{box=Property(card,"Box"),origins=origins.Select(item=>new{unit=item.Key,x=item.Value.X,y=item.Value.Y}).ToArray()});
+            }catch(Exception ex){result.TrySetException(ex.GetBaseException());}
+        }));return result.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+    private static object InvokeResult(object value,string name)=>value.GetType().GetMethod(name,Members).Invoke(value,null);
     internal static Task ClearTwoDimensional(ScreenDrawingCanvas canvas)
     {
         var result=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const branding=require('../branding');
 const {shouldRecoverPointer}=require('./pointer-open');
+const {focusIslandWindow}=require('./focus-window');
 const mascotLooks=require('./renderer/mascot-looks');
 const { spawn, execFile } = require('node:child_process');
 const preferenceListeners=new Set();
@@ -295,9 +296,13 @@ function toggleChatPin() {
   setChatPinned(true);
   setExpanded(true);
   updateVisibility();
-  islandWindow.show();
-  islandWindow.focus();
+  focusIsland();
   emit('island:command','chat');
+}
+function focusIsland(){
+  if(!focusIslandWindow(islandWindow))return;
+  mouseIgnored=false;
+  emit('island:command','focus-chat-input');
 }
 function setExpanded(next,{automatic=false}={}) {
   const desired=Boolean(next);
@@ -314,7 +319,7 @@ function setExpanded(next,{automatic=false}={}) {
     // Host bounds are constant; CSS alone expands the continuous shape.
     emit('island:expanded',true);
     updateVisibility();
-    islandWindow?.focus();
+    focusIsland();
   }else{
     emit('island:expanded',false);
     if(!isActive())scheduleHide();
@@ -357,7 +362,7 @@ function showContextMenu() {
     { label:'Quit C.O.D.Y. Island', click:()=>app.quit() }
   ]).popup({window:islandWindow});
 }
-function show(){hiddenByShortcut=false;suspended=false;mount();if(expanded)updateVisibility();else setExpanded(true);islandWindow.show();islandWindow.focus();}
+function show(){hiddenByShortcut=false;suspended=false;mount();if(expanded){updateVisibility();focusIsland();}else setExpanded(true);}
 function showSettings(destination){
   if(destination?.tab==='developer'){openSettings();return;}
   show();
@@ -692,7 +697,7 @@ function handleHotkey(action){
     hiddenByShortcut=false;
     if(wasExpanded){setExpanded(false);return;}
     suspended=false;mount();setExpanded(true);updateVisibility();
-    islandWindow.show();islandWindow.focus();emit('island:command','chat');return;
+    focusIsland();emit('island:command','chat');return;
   }
   if(action==='cancel'){hotkeyHeld=false;emit('island:hotkey','cancel');return;}
   if(action==='down')suspended=false;

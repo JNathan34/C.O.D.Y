@@ -16,7 +16,7 @@ namespace HeyClicky.App.Cody;
 // writable ValuePattern can be changed, and only while its original value matches.
 internal static partial class CodyProofread
 {
-    private sealed record Anchor(Element Element,nint Window,int Pid,DateTime Time);
+    private sealed record Anchor(Element Element,nint Window,int Pid,DateTime Time,Range Selection,int? Start,int? End);
     private sealed record Target(Anchor Anchor,string Value,int Start,int Length,DateTime Time);
     private static readonly object gate=new();
     private static Anchor recent;
@@ -34,7 +34,8 @@ internal static partial class CodyProofread
                     if(pid!=clientPid&&pid!=Environment.ProcessId){
                         var element=automation.Focused();
                         // Retain only the focused element identity here, never its text.
-                        lock(gate)recent=Eligible(element,pid)?new(element,hwnd,pid,DateTime.UtcNow):null;
+                        var anchor=Eligible(element,pid)?Remember(element,hwnd,pid):null;
+                        lock(gate)recent=anchor;
                     }
                 }catch{lock(gate)recent=null;}
                 await Task.Delay(350);
@@ -44,6 +45,54 @@ internal static partial class CodyProofread
     private static bool Eligible(Element element,int pid)=>element!=null&&Convert.ToInt32(element.Property(30002))==pid&&
         element.Property(30019) is false&&element.Property(30010) is true&&element.Property(30022) is false&&element.Property(30046) is false&&
         element.Property(30043) is true&&Convert.ToInt32(element.Property(30003)) is 50004 or 50030;
+    // Keep selection identity, not the user's text, while observing focus. Reading
+    // GetSelection after our chat opens can otherwise turn a selection into a caret.
+    private static Anchor Remember(Element element,nint window,int pid)
+    {
+        Range selected=null;int? start=null,end=null;
+        if(element.Property(30040) is true){
+            var ranges=((TextPattern)element.Pattern(10014)).Selection();
+            if(ranges?.Length==1)selected=ranges.Get(0).Clone();
+        }
+        nint handle=new(Convert.ToInt64(element.Property(30020)));
+        if(CodyEditSelection.TryRead(handle,int.MaxValue,out int first,out int last)){start=first;end=last;}
+        return new(element,window,pid,DateTime.UtcNow,selected,start,end);
+    }
+    // Recover only focus displaced by C.O.D.Y. Never pull the user away from a
+    // different app, tab or field, and never retry typing after a partial write.
+    internal static Task<nint> RestoreFocusedField(nint expectedWindow=0,bool restoreSelection=true,CancellationToken cancellation=default)=>Task.Run(async()=>{
+        try{
+            if(cancellation.IsCancellationRequested)return (nint)0;
+            Anchor anchor;lock(gate)anchor=recent;
+            if(anchor==null||DateTime.UtcNow-anchor.Time>TimeSpan.FromMinutes(2)||expectedWindow!=0&&anchor.Window!=expectedWindow)return (nint)0;
+            nint foreground=GetForegroundWindow();GetWindowThreadProcessId(foreground,out int pid);
+            if(!IsWindow(anchor.Window)||!CodyMonitorAccess.AllowsWindow(anchor.Window)||!Eligible(anchor.Element,anchor.Pid))return (nint)0;
+            if(foreground==anchor.Window)return anchor.Element.Property(30008) is true?anchor.Window:0;
+            if(pid!=clientPid&&pid!=Environment.ProcessId)return (nint)0;
+            SetForegroundWindow(anchor.Window);
+            // Activation and UIA focus notifications arrive asynchronously. Observe
+            // completion for a bounded interval instead of immediately declaring
+            // a successful handoff lost, or sending another typing attempt.
+            for(int i=0;i<25&&GetForegroundWindow()!=anchor.Window;i++){
+                if(cancellation.IsCancellationRequested)return (nint)0;
+                nint current=GetForegroundWindow();
+                if(current==anchor.Window)break;
+                GetWindowThreadProcessId(current,out int currentPid);
+                if(current!=0&&currentPid!=clientPid&&currentPid!=Environment.ProcessId)return (nint)0;
+                await Task.Delay(20);
+            }
+            if(cancellation.IsCancellationRequested||GetForegroundWindow()!=anchor.Window)return (nint)0;
+            anchor.Element.SetFocus();
+            for(int i=0;i<15&&!cancellation.IsCancellationRequested&&GetForegroundWindow()==anchor.Window&&anchor.Element.Property(30008) is not true;i++)await Task.Delay(20);
+            if(cancellation.IsCancellationRequested||GetForegroundWindow()!=anchor.Window||anchor.Element.Property(30008) is not true)return (nint)0;
+            if(restoreSelection)anchor.Selection?.Select();
+            if(restoreSelection&&anchor.Selection==null&&anchor.Start is int start&&anchor.End is int end){
+                nint handle=new(Convert.ToInt64(anchor.Element.Property(30020)));
+                if(SendEditSelection(handle,0xB1,start,end,2,300,out _)==0)return (nint)0;
+            }
+            return GetForegroundWindow()==anchor.Window&&anchor.Element.Property(30008) is true?anchor.Window:0;
+        }catch{return (nint)0;}
+    });
     public static async Task<string> Capture(int ownerPid)
     {
         clientPid=ownerPid;
@@ -51,7 +100,7 @@ internal static partial class CodyProofread
             var automation=(Automation)new AutomationClass();nint hwnd=GetForegroundWindow();GetWindowThreadProcessId(hwnd,out int pid);
             Anchor anchor;
             if(pid==clientPid){lock(gate)anchor=recent;if(anchor==null||DateTime.UtcNow-anchor.Time>TimeSpan.FromMinutes(2))return null;}
-            else{var element=automation.Focused();if(!Eligible(element,pid))return null;anchor=new(element,hwnd,pid,DateTime.UtcNow);}
+            else{var element=automation.Focused();if(!Eligible(element,pid))return null;anchor=Remember(element,hwnd,pid);}
             if(!CodyMonitorAccess.AllowsWindow(anchor.Window)||!Eligible(anchor.Element,anchor.Pid))return null;
             string value=anchor.Element.Property(30045) as string;
             if(string.IsNullOrWhiteSpace(value)||value.Length>12000)return null;
@@ -59,13 +108,18 @@ internal static partial class CodyProofread
             try{
                 var pattern=anchor.Element.Property(30040) is true?anchor.Element.Pattern(10014) as TextPattern:null;
                 var selection=pattern?.Selection();
-                if(selection!=null&&selection.Length==1){
-                    var range=selection.Get(0);string selected=range.Text(12001);
+                var range=anchor.Selection??(selection?.Length==1?selection.Get(0):null);
+                if(range!=null){
+                    string selected=range.Text(12001);
                     if(!string.IsNullOrEmpty(selected)){
                         var before=pattern.Document.Clone();before.Endpoint(1,range,0);string prefix=before.Text(12001);
                         if(prefix.Length+selected.Length>value.Length||value.Substring(prefix.Length,selected.Length)!=selected||!value.StartsWith(prefix,StringComparison.Ordinal))return null;
                         start=prefix.Length;length=selected.Length;
                     }
+                }
+                if(range==null&&anchor.Start is int first&&anchor.End is int last&&last>first){
+                    if(first<0||last>value.Length)return null;
+                    start=first;length=last-first;
                 }
             }catch(COMException){return null;}catch(InvalidCastException){return null;}
             string id=Guid.NewGuid().ToString();lock(gate){recent=anchor;targets.Clear();targets[id]=new(anchor,value,start,length,DateTime.UtcNow);}return id;
@@ -101,15 +155,22 @@ internal static partial class CodyProofread
             cancellation.Token.ThrowIfCancellationRequested();
             await Task.Run(()=>{
                 cancellation.Token.ThrowIfCancellationRequested();
-                var a=target.Anchor;Validate(target);
-                if(corrected==source)return;
-                string replacement=target.Value[..target.Start]+corrected+target.Value[(target.Start+target.Length)..];
-                ((Value)a.Element.Pattern(10002)).Set(replacement);
-                if(a.Element.Property(30045) as string!=replacement)throw new InvalidOperationException("The app did not confirm the corrected text.");
+                Write(target,corrected);
             });
+            // ValuePattern targets the captured field even when our chat owns focus.
+            // Return the user to that field after the verified edit when possible.
+            await RestoreFocusedField(target.Anchor.Window,restoreSelection:false,cancellation:cancellation.Token);
             string app;try{app=Process.GetProcessById(target.Anchor.Pid).ProcessName;}catch{app="";}
             return new{changed=corrected!=source,app};
         }finally{lock(gate)if(ReferenceEquals(pending,cancellation))pending=null;}}
+    }
+    private static void Write(Target target,string corrected)
+    {
+        Validate(target);
+        if(corrected==target.Value.Substring(target.Start,target.Length))return;
+        string replacement=target.Value[..target.Start]+corrected+target.Value[(target.Start+target.Length)..];
+        ((Value)target.Anchor.Element.Pattern(10002)).Set(replacement);
+        if(target.Anchor.Element.Property(30045) as string!=replacement)throw new InvalidOperationException("The app did not confirm the corrected text.");
     }
     private static void Validate(Target target)
     {
@@ -123,11 +184,13 @@ internal static partial class CodyProofread
     [DllImport("user32.dll")]private static extern nint GetForegroundWindow();
     [DllImport("user32.dll")]private static extern uint GetWindowThreadProcessId(nint hwnd,out int pid);
     [DllImport("user32.dll")]private static extern bool IsWindow(nint hwnd);
+    [DllImport("user32.dll")]private static extern bool SetForegroundWindow(nint hwnd);
+    [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW")]private static extern nint SendEditSelection(nint window,uint message,nint start,nint end,uint flags,uint timeout,out nint result);
     [ComImport,Guid("E22AD333-B25F-460C-83D0-0581107395C9")]private class AutomationClass{}
     [ComImport,Guid("30CBE57D-D9D0-452A-AB13-7AC5AC4825EE"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]private interface Automation{[return:MarshalAs(UnmanagedType.Bool)]bool Compare(Element first,Element second);void Slot1();void Slot2();void Slot3();void Slot4();Element Focused();}
     [ComImport,Guid("D22108AA-8AC5-49A5-837B-37BBB3D7591E"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]private interface Element{void SetFocus();void Slot1();void Slot2();void Slot3();void Slot4();void Slot5();void Slot6();[return:MarshalAs(UnmanagedType.Struct)]object Property(int id);void Slot8();void Slot9();void Slot10();void Slot11();void Slot12();[return:MarshalAs(UnmanagedType.IUnknown)]object Pattern(int id);}
     [ComImport,Guid("A94CD8B1-0844-4CD6-9D2D-640537AB39E9"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]private interface Value{void Set([MarshalAs(UnmanagedType.BStr)]string text);}
     [ComImport,Guid("32EBA289-3583-42C9-9C59-3B6D9A1E9B6A"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]private interface TextPattern{void Slot0();void Slot1();Ranges Selection();void Slot3();Range Document{get;}}
     [ComImport,Guid("CE4AE76A-E717-4C98-81EA-47371D028EB6"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]private interface Ranges{int Length{get;}Range Get(int index);}
-    [ComImport,Guid("A543CC6A-F4AE-494B-8239-C814481187A8"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]private interface Range{Range Clone();void Slot1();void Slot2();void Slot3();void Slot4();void Slot5();void Slot6();void Slot7();void Slot8();[return:MarshalAs(UnmanagedType.BStr)]string Text(int maximum);void Slot10();void Slot11();void Endpoint(int source,Range other,int target);}
+    [ComImport,Guid("A543CC6A-F4AE-494B-8239-C814481187A8"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]private interface Range{Range Clone();void Slot1();void Slot2();void Slot3();void Slot4();void Slot5();void Slot6();void Slot7();void Slot8();[return:MarshalAs(UnmanagedType.BStr)]string Text(int maximum);void Slot10();void Slot11();void Endpoint(int source,Range other,int target);void Select();}
 }

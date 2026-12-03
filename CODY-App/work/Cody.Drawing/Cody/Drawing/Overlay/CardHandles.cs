@@ -364,6 +364,7 @@ internal sealed class CardHandles : IDisposable
 			switch (press)
 			{
 			case Press.Drag:
+				owner.ContinueDrag();
 				owner.EndDrag();
 				break;
 			case Press.Button:
@@ -716,7 +717,10 @@ internal sealed class CardHandles : IDisposable
 			this.drag = null;
 			StackInDrawOrder();
 			bool flag = Math.Abs(drag.Offset.X) >= 0.5f || Math.Abs(drag.Offset.Y) >= 0.5f;
-			painter.EndCardDrag(flag);
+			// The engine commits the drop as a persistent wrapper transform below.
+			// Restore the temporary preview first or its offset rides inside the
+			// new wrapper and the movement is applied twice on mouse release.
+			painter.EndCardDrag();
 			buttons.EndRide(flag);
 			if (flag)
 			{

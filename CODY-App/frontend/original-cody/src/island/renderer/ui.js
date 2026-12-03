@@ -516,6 +516,12 @@
     if(activeView==='chat'||history)requestAnimationFrame(()=>{const log=document.getElementById('conversation');log.scrollTop=log.scrollHeight;});
     if(activeView==='chat'&&!window.assistant&&document.getElementById('chat-connection'))document.getElementById('chat-connection').textContent = window.CODYIsland?.backendConnected?'Connected to C.O.D.Y. backend':'Not connected in standalone GUI';
   }
+  function focusChatInput(){
+    if(!panelOpen||activeView!=='chat'||input.disabled)return;
+    const approval=document.getElementById('core-approval');
+    if(approval&&!approval.hidden)return;
+    input.focus({preventScroll:true});
+  }
   function setPanelOpen(next,notify=true){
     if(!next&&chatExpanded)setChatExpanded(false);
     if(next)wakeUp();
@@ -529,7 +535,10 @@
     island.tabIndex=panelOpen?-1:0;
     document.dispatchEvent(new CustomEvent('cody:panel-change',{detail:{open:panelOpen}}));
     if(notify)api?.expand(panelOpen);
-    if(panelOpen && activeView==='chat')setTimeout(()=>{if(panelOpen && activeView==='chat'){const log=document.getElementById('conversation');log.scrollTop=log.scrollHeight;input.focus({preventScroll:true});}},290);
+    // Focus belongs to the composer immediately; the opening animation runs
+    // independently and never steals focus back from a later click.
+    focusChatInput();
+    if(panelOpen&&activeView==='chat'){const log=document.getElementById('conversation');log.scrollTop=log.scrollHeight;}
     if(!panelOpen){stopMicTest();try{speechSynthesis.cancel();}catch{}}
   }
   function togglePanel(value=!panelOpen){setPanelOpen(value);}
@@ -869,6 +878,7 @@
   if(api){
     api.onHotkey(onHotkey);
     api.onCommand(action=>{
+      if(action==='focus-chat-input'){focusChatInput();return;}
       if(action?.type==='quick-message'){void window.CODYIsland?.onQuickMessage?.(action.text);return;}
       if(action==='dismiss-media-preview'){window.CODYMediaLookup?.dismissPreview();return;}
       if(action?.type==='media-preview-pointer'){window.CODYMediaLookup?.activatePreviewAt(action.x,action.y);return;}

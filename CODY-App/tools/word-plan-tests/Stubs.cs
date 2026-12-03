@@ -17,11 +17,6 @@ namespace HeyClicky.Core.Brain
 }
 namespace HeyClicky.App.Cody
 {
-    internal static class CodyMemoryPolicy
-    {
-        internal static bool LocalOnly => false;
-        internal static string BlockedMessage => "Local only";
-    }
     internal class AppHost { internal RealHost Real = new(); }
     internal class RealHost { internal CoreHost Core = new(); }
     internal class CoreHost { internal AuthHost Auth = new(); internal BrainClient BrainClient = new(); }

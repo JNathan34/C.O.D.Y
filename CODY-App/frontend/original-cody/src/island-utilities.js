@@ -11,6 +11,7 @@ const {parseSystemCommand}=require('./control/system-settings');
 const {parseSettingsCommand}=require('./settings-commands');
 const {parseDiscordCommand}=require('./control/discord');
 const {parseWordCommand}=require('./control/word-edit');
+const {screenshotOptions}=require('./screen-capture');
 const {parseNoteCommand,parseDrawingScope}=require('./sticky-notes/commands');
 const {parseRgbCommand,RGB_PLUGIN_ID,RGB_DISABLED_MESSAGE}=require('./rgb-commands');
 
@@ -86,7 +87,7 @@ class IslandUtilities {
     const word=parseWordCommand(input);if(word)return {kind:'direct',...word};
     const appLayout=parseAppCommand(input);if(appLayout)return {kind:appLayout.action==='window-choose'?'local':'direct',...appLayout,text:input};
     const monitor=this.monitors?.match(input);if(monitor)return {kind:'local',action:'island-monitors',monitor};
-    const capture=this.capture?.match(input);if(capture)return {kind:'local',action:'screen-capture',command:capture};
+    const capture=this.capture?.match(input);if(capture)return {kind:'local',action:'screen-capture',command:capture,...(capture==='annotated-screenshot'?{captureOptions:screenshotOptions(input)}:{})};
     const game=this.rps?.parse(input);if(game)return {kind:"local",action:"rps",game};
     const media=parseMediaCommand(input);if(media)return {kind:'direct',...media,text:input};
     const text=repairSpeechCommand(input),route=routeRequest(text,'chat');
@@ -205,7 +206,7 @@ class IslandUtilities {
         case 'background-tasks':if(!this.tasks)throw Error('Background tasks are unavailable.');this.tasks.open();reply='Here are your background tasks.';confirmation='Here are your tasks.';break;
         case 'island-monitors':{const result=await this.monitors.execute(route.monitor);reply=result.reply;confirmation=result.confirmation;this.clearCard();break;}
         case 'screen-capture':{
-          const result=await this.capture.execute(route.command);reply=result.reply;confirmation=result.confirmation;
+          const result=await this.capture.execute(route.command,route.captureOptions);reply=result.reply;confirmation=result.confirmation;
           if(result.path)show({kind:'utility',text:['screenshot','annotated-screenshot'].includes(route.command)?'Screenshot saved':'Recording saved',detail:'Click to open',icon:'camera',captureKind:['screenshot','annotated-screenshot'].includes(route.command)?'screenshot':'recording'});
           else this.clearCard();break;
         }

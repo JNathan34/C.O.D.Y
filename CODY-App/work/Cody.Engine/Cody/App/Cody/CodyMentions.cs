@@ -16,7 +16,7 @@ internal static class CodyMentions
     private sealed record Entry(string Id, string Name, string Kind, string Description, string Icon, string Target, string Logo = null);
 
     private static bool CanUseAgent(AppHost host) =>
-        host.Services.Auth.IsSignedIn && !CodyMemoryPolicy.LocalOnly && CodyAgentUsage.Enabled;
+        host.Services.Auth.IsSignedIn && CodyAgentUsage.Enabled;
 
     private static async Task RefreshPlugins(AppHost host)
     {
@@ -60,7 +60,7 @@ internal static class CodyMentions
 
     private static IEnumerable<Entry> Available(AppHost host)
     {
-        if (CodyMemoryPolicy.LocalOnly || !host.Services.Auth.IsSignedIn)
+        if (!host.Services.Auth.IsSignedIn)
             yield break;
         if (CodyPermissions.CanUseComputer && host.ClickyDrive?.OffersDrive == true)
             yield return new Entry("tool:computer-use", "Computer Use", "computer", "Use your mouse and keyboard with Windows apps.", "mouse-pointer-2", "");

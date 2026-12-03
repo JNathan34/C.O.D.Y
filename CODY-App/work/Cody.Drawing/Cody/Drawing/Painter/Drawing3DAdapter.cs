@@ -223,7 +223,7 @@ internal sealed class Drawing3DAdapter
 		Rect2 rect2 = stage.Rect;
 		bool isPart = tag == "part3d";
 		string member = text2;
-		PenStroke penStroke = new PenStroke();
+		PenStroke penStroke = new PenStroke { Points = Array.Empty<Vector2>(), BeginTime = 0, Duration = 0, Timing = default };
 		penStroke.Points = new Vector2[1]
 		{
 			new Vector2((float)(rect2.X + rect2.Width / 2.0), (float)(rect2.Y + rect2.Height / 2.0))

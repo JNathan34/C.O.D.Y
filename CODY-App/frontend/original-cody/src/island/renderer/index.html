@@ -209,7 +209,6 @@
           <nav class="settings-nav" aria-label="Settings categories">
             <div class="nav-group-caption">PREFERENCES</div>
             <button class="nav-item selected" data-tab="general" type="button"><span class="nav-glyph">⚙</span>General</button>
-            <button class="nav-item" data-tab="memory" type="button"><span class="nav-glyph" aria-hidden="true"></span>Memory</button>
             <button class="nav-item" data-tab="voice" type="button"><span class="nav-glyph">◖))</span>Voice</button>
             <button class="nav-item" data-tab="microphone" type="button"><span class="nav-glyph">♩</span>Microphone</button>
             <button class="nav-item" data-tab="appearance" type="button"><span class="nav-glyph">◈</span>Appearance</button>
@@ -270,27 +269,6 @@
                 <label class="setting-row"><span><strong>GUI size</strong><small>Scale the chat, Settings and task panels.</small></span><select class="scale-select" data-pref="guiScale" aria-label="GUI size"><option value="90">90%</option><option value="100">100% (Default)</option><option value="110">110%</option><option value="125">125%</option></select></label>
                 <label class="setting-row"><span><strong>On-screen subtitles</strong><small>Keep each line visible while Cody reads it. Captions follow Cody’s voice speed.</small></span><input type="checkbox" data-pref="speechSubtitles"></label>
               </div>
-            </div>
-            <div class="settings-tab" data-content="memory" hidden>
-              <h2>Memory</h2>
-              <h3 class="group-title">MEMORY BACKUP</h3>
-              <div class="settings-group">
-                <div class="setting-row"><span><strong>Export memories</strong><small>Save your local notes in a readable, unencrypted JSON file.</small></span><button id="local-memory-export" class="light-action" type="button">Export</button></div>
-                <div class="setting-row"><span><strong>Import memories</strong><small>Add notes from a C.O.D.Y. memory backup. Existing notes stay in place.</small></span><button id="local-memory-import" class="light-action" type="button">Import</button></div>
-              </div>
-              <p class="setting-help" id="local-memory-backup-status" role="status" hidden></p>
-              <h3 class="group-title">SAVED ON THIS PC</h3>
-              <p class="setting-help">Add a detail you want to keep here, or type “Remember locally that my name is Alex” in chat.</p>
-              <form id="memory-save-form">
-                <textarea id="memory-editor" rows="3" maxlength="8000" aria-label="New local memory" placeholder="A name, preference or other detail" required></textarea>
-                <button class="light-action" type="submit">Save memory</button>
-              </form>
-              <form id="memory-search-form">
-                <input id="local-memory-query" type="search" maxlength="2000" aria-label="Search local memories" placeholder="Search memories">
-                <button class="light-action" type="submit">Search</button>
-              </form>
-              <p class="setting-help" id="local-memory-status" role="status"></p>
-              <div id="local-memory-notes" class="settings-group memory-results" aria-label="Local memories"></div>
             </div>
             <div class="settings-tab" data-content="voice" hidden>
               <h2>Voice</h2>
@@ -549,6 +527,5 @@
 <script src="plex-players.js"></script><script src="media-lookup.js"></script>
 <script src="whatsapp-drafts.js"></script><script src="rgb-lighting.js"></script>
 <script src="icons.js"></script><script src="media-art.js"></script><script src="idle-presence.js"></script><script src="../../../ui/voice-client.js"></script><script src="../../../ui/push-to-talk.js"></script><script src="../../../ui/native-voice-ui.js"></script><script src="mascot-looks.js"></script><script src="inline-editor.js"></script><script src="chat-format.js"></script><script src="ui.js"></script><script src="mentions.js"></script><script src="attachments.js"></script><script src="update-island.js"></script><script src="assistant.js"></script><script src="task-format.js"></script><script src="action-history.js"></script><script src="task-appearance.js"></script><script src="task-card-state.js"></script><script src="background-tasks.js"></script><script src="browser-setup.js"></script><script src="browser-preference.js"></script><script src="plugins.js"></script><script src="self-hosted.js"></script><script src="agents.js"></script><script src="updates.js"></script><script src="agent-usage.js"></script><script src="rock-paper-scissors.js"></script>
-<script src="memory-settings.js"></script>
 </body>
 </html>

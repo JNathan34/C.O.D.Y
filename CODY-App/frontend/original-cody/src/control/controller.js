@@ -121,7 +121,7 @@ function resolveControlledPath(root,userPath,{write=false}={}){
 function actionSummary(action,args,context={}){
   const value=['terminal.run','code.test','code.build'].includes(action)?'This runs a project command/script in the approved working folder. Project scripts can perform additional OS actions: review and trust the project before allowing.\n'+Object.entries(args).map(([k,v])=>k+': '+String(v)).join(', '):
     action==='word.edit'&&args.operation==='insert'?`Type in ${context.wordTarget.document}\n\n${args.text}`:
-    action==='word.document'?`Update ${args.target?.document||'Word'} using local Word commands.\n\n${args.plan.steps.map(step=>step.type+(step.text?' — '+step.text:step.path?' — '+step.path:'')).join('\n').slice(0,12000)}`:
+    action==='word.document'?`Update ${args.target?.document||'Word'} using local Word commands.\n\n${args.plan.steps.map(step=>step.type+(step.paragraph?' — paragraph '+step.paragraph+(step.through?' through '+step.through:''):step.scope?' — '+step.scope:'')+(step.text?' — '+step.text:step.path?' — '+step.path:'')).join('\n').slice(0,12000)}`:
     action==='keyboard.type'?`Type this text into the currently focused window (review carefully):\n${args.text.slice(0,600)}${args.text.length>600?'…':''}`:
     action==='files.write'?`Write ${Buffer.byteLength(args.text,'utf8')} bytes to ${args.path}\nPreview: ${args.text.slice(0,240)}`:
     action==='clipboard.write'?`Replace clipboard with this text:\n${args.text.slice(0,240)}`:

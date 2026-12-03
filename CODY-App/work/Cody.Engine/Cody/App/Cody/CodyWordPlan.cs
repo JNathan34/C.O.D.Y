@@ -17,7 +17,6 @@ internal static class CodyWordPlan
 
     internal static async Task<JsonElement> Generate(AppHost host, string request, string context, string assets, bool insertOnly = false)
     {
-        if (CodyMemoryPolicy.LocalOnly) throw new InvalidOperationException(CodyMemoryPolicy.BlockedMessage);
         if (request.Length is 0 or > 25000 || context.Length > 60000 || assets.Length > 5000)
             throw new ArgumentException("Use a shorter Word document request.");
         CancellationTokenSource cancellation;
@@ -53,7 +52,8 @@ internal static class CodyWordPlan
                 {"type":"paragraph","text":"prose","style":"normal"}
                 {"type":"select","scope":"cursor|selection|paragraph|document|append","paragraph":1}
                 {"type":"format","scope":"selection|paragraph|document","paragraph":1}
-                {"type":"replace","paragraph":1,"text":"revised paragraph"}
+                {"type":"replace","scope":"selection|paragraph","paragraph":1,"through":2,"text":"revised text"}
+                {"type":"delete","scope":"selection|paragraph","paragraph":1,"through":2}
                 {"type":"picture","image":0,"paragraph":1,"width":180,"align":"right","wrap":"square"}
                 {"type":"picture-format","index":1,"width":180,"align":"right","wrap":"square"}
                 {"type":"page-break"}
@@ -75,6 +75,17 @@ internal static class CodyWordPlan
                 the picture if appropriate. Do not open or modify the reference document itself.
                 Insert new content at the current cursor, or select append if requested.
                 Revisions target existing paragraph numbers or the user's selection.
+                Delete removes only the requested selection, current paragraph or numbered
+                paragraphs. Omit paragraph to use the current paragraph/selection; through
+                is optional and requires paragraph. Never use document or cursor scope for
+                replacement/deletion. Never turn a rewrite into new paragraph steps.
+                When revisionTarget is supplied, return exactly one replace step using
+                that exact scope, paragraph and through target with the rewritten text.
+                Use the actual selectedText for selection rewrites, and the numbered
+                paragraphs for paragraph rewrites. Ask for a shorter selection if the
+                selected text or requested paragraph is truncated or unavailable.
+                Multiple numbered text edits refer to the original paragraph numbers,
+                even when an earlier deletion shifts the remaining paragraphs.
                 Preserve existing unrelated text, embedded pictures, page breaks and layout.
                 Do not replace a paragraph containing a picture; revise nearby prose instead.
                 For labelled explanations use a bold label paragraph and a normal explanation paragraph.

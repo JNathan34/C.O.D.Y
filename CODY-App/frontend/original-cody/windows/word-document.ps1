@@ -104,13 +104,16 @@ if($payload.mode -eq 'snapshot'){
     $selection=$word.Selection.Range
     if($selection.StoryType -ne 1){throw 'Place the cursor in the main document text first.'}
     $paragraphs=@()
+    $currentParagraph=$null
     $remaining=24000
     for($number=1;$number -le [Math]::Min($doc.Paragraphs.Count,120) -and $remaining -gt 0;$number++){
         $paragraph=$doc.Paragraphs.Item($number)
         $text=[string]$paragraph.Range.Text
+        $fullLength=$text.Length
+        if($paragraph.Range.Start -le $selection.Start -and $paragraph.Range.End -gt $selection.Start){$currentParagraph=$number}
         $text=$text.Substring(0,[Math]::Min($text.Length,$remaining))
         $remaining-=$text.Length
-        $paragraphs+=@{number=$number;text=$text;style=[string]$paragraph.Range.Style.NameLocal}
+        $paragraphs+=@{number=$number;text=$text;style=[string]$paragraph.Range.Style.NameLocal;truncated=($text.Length -lt $fullLength)}
     }
     # Reading Shapes initializes Word's default shape settings in a new document.
     # Do it before fingerprinting so this snapshot cannot invalidate its own guard.
@@ -120,8 +123,9 @@ if($payload.mode -eq 'snapshot'){
         ok=$true
         target=@{document=$doc.Name;fullName=$doc.FullName;window=[string]$word.ActiveWindow.Hwnd;
             fingerprint=(Fingerprint $doc);start=[int]$selection.Start;end=[int]$selection.End;saved=[bool]$doc.Saved}
-        context=@{document=$doc.Name;paragraphs=$paragraphs;truncated=($remaining -le 0 -or $doc.Paragraphs.Count -gt 120);
+        context=@{document=$doc.Name;paragraphs=$paragraphs;paragraphCount=$doc.Paragraphs.Count;currentParagraph=$currentParagraph;truncated=($remaining -le 0 -or $doc.Paragraphs.Count -gt 120);
             selectedText=([string]$selection.Text).Substring(0,[Math]::Min(([string]$selection.Text).Length,8000));
+            selectionTruncated=(([string]$selection.Text).Length -gt 8000);
             pictureCount=$pictureCount;inlinePictureCount=$inlinePictureCount;readOnly=[bool]$doc.ReadOnly}
     }|ConvertTo-Json -Depth 8 -Compress
     return
@@ -150,7 +154,11 @@ if($doc.ReadOnly -or $doc.ProtectionType -ne -1){throw 'Choose an editable, unpr
 
 function TargetRange($step) {
     if($step.paragraph){
-        if($step.paragraph -gt $doc.Paragraphs.Count){throw 'That paragraph is no longer available.'}
+        if($step.paragraph -lt 1 -or $step.paragraph -gt $doc.Paragraphs.Count){throw 'That paragraph is no longer available.'}
+        if($null -ne $step.through){
+            if($step.through -lt $step.paragraph -or $step.through -gt $doc.Paragraphs.Count){throw 'That paragraph range is no longer available.'}
+            return $doc.Range($doc.Paragraphs.Item([int]$step.paragraph).Range.Start,$doc.Paragraphs.Item([int]$step.through).Range.End)
+        }
         return $doc.Paragraphs.Item([int]$step.paragraph).Range
     }
     switch($step.scope){
@@ -160,6 +168,31 @@ function TargetRange($step) {
         'selection' {return $script:selection.Duplicate}
         default {return $script:cursor.Duplicate}
     }
+}
+
+function TextEditRange($step) {
+    if($step.scope -and $step.scope -notin 'selection','paragraph'){throw 'Choose selected text or a paragraph to edit.'}
+    if($step.type -eq 'delete' -and !$step.scope -and !$step.paragraph){throw 'Choose the text to delete.'}
+    $range=if($step.paragraph -or $step.scope -eq 'paragraph'){(TargetRange $step).Duplicate}else{$script:selection.Duplicate}
+    if($range.StoryType -ne 1 -or $range.Start -eq $range.End){throw 'Select the text to edit in the main Word document first.'}
+    if($range.InlineShapes.Count -gt 0 -or ([string]$range.Text).Contains([char]1)){
+        throw 'This text contains an embedded picture. Select text beside the picture to edit it.'
+    }
+    if($range.Fields.Count -gt 0 -or ([string]$range.Text).Contains([char]7)){
+        throw 'Select plain text outside fields and table boundaries to edit it.'
+    }
+    if($step.type -eq 'delete'){
+        foreach($shape in $doc.Shapes){
+            if($shape.Anchor.Start -ge $range.Start -and $shape.Anchor.Start -lt $range.End){throw 'This text anchors a picture or object. Select text beside its anchor to delete it.'}
+        }
+    }
+    # Keep Word's mandatory final paragraph mark. Rewrites also keep the final
+    # marker of a numbered/current paragraph so the next paragraph stays intact.
+    if($range.End -eq $doc.Content.End -or ($step.type -eq 'replace' -and ($step.paragraph -or $step.scope -eq 'paragraph'))){
+        if(([string]$range.Text).EndsWith("`r")){$range.MoveEnd(1,-1)|Out-Null}
+    }
+    if($range.Start -eq $range.End -and $step.type -eq 'delete'){throw 'The chosen paragraph is already empty.'}
+    return $range
 }
 
 function ApplyFormat($range,$step) {
@@ -336,6 +369,22 @@ $undoStarted=$false
 $fileWriting=$false
 $script:typingInterrupted=$false
 try {
+    # Bind edits to the original ranges before any text changes. Word updates
+    # these live ranges as earlier edits shift paragraph numbers and positions.
+    $editRanges=@{}
+    $originalSelection=$script:selection.Duplicate
+    for($index=0;$index -lt $steps.Count;$index++){
+        $step=$steps[$index]
+        if($step.type -eq 'select'){$script:selection=(TargetRange $step).Duplicate}
+        if($step.type -in 'replace','delete'){
+            $range=TextEditRange $step
+            foreach($prior in $editRanges.Values){
+                if($range.Start -lt $prior.End -and $range.End -gt $prior.Start){throw 'These text edits overlap. Request one edit per section.'}
+            }
+            $editRanges[$index]=$range
+        }
+    }
+    $script:selection=$originalSelection
     $word.UndoRecord.StartCustomRecord('C.O.D.Y. document edit')
     $undoStarted=$true
     foreach($step in $steps){
@@ -373,21 +422,23 @@ try {
                 $script:cursor.Collapse(0)
             }
             'replace' {
-                $range=if($step.paragraph){(TargetRange $step).Duplicate}else{$script:selection.Duplicate}
-                if($range.Start -eq $range.End){throw 'Select the text to revise first.'}
-                if($range.InlineShapes.Count -gt 0 -or ([string]$range.Text).Contains([char]1)){
-                    throw 'This text contains an embedded picture. Select text beside the picture to revise it.'
-                }
-                if($range.Fields.Count -gt 0 -or ([string]$range.Text).Contains([char]7)){
-                    throw 'Select plain text outside fields and table boundaries to revise it.'
-                }
-                if($step.paragraph -and $range.End -gt $range.Start){$range.MoveEnd(1,-1)|Out-Null}
+                $range=$editRanges[$completed]
                 $editing=$true
                 $text=([string]$step.text).Replace("`r`n","`r").Replace("`n","`r")
                 ReviseText $range $text
                 ApplyFormat $range $step
                 $script:cursor=$range.Duplicate
                 $script:cursor.Collapse(0)
+            }
+            'delete' {
+                $range=$editRanges[$completed]
+                $start=$range.Start
+                $length=$range.End-$range.Start
+                $expectedEnd=$doc.Content.End-$length
+                $editing=$true
+                $range.Text=''
+                if($doc.Content.End -ne $expectedEnd){throw 'Word could not verify the deleted text.'}
+                $script:cursor=$doc.Range($start,$start)
             }
             'format' {
                 $range=TargetRange $step

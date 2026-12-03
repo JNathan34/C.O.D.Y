@@ -4,7 +4,7 @@ const source=fs.readFileSync(path.join(__dirname,'../src/island/main.js'),'utf8'
 const cursor=source.slice(source.indexOf('function pollCursor('),source.indexOf('function onModifierEvent('));
 test('native collapse resets expanded chat hit bounds, including repeated minimise requests',()=>{
  const fn=source.slice(source.indexOf('function setExpanded('),source.indexOf('function openSettings('));
- const context=vm.createContext({expanded:true,chatExpanded:true,chatPinned:false,pickerOpen:true,forcedVisible:true,hideTimer:null,emit(){},isActive:()=>false,scheduleHide(){},updateVisibility(){},islandWindow:{focus(){}}});
+ const context=vm.createContext({expanded:true,chatExpanded:true,chatPinned:false,pickerOpen:true,forcedVisible:true,hideTimer:null,emit(){},isActive:()=>false,scheduleHide(){},updateVisibility(){},focusIsland(){}});
  vm.runInContext(fn,context);context.setExpanded(true);assert.equal(context.chatExpanded,true);
  context.setExpanded(false);assert.equal(context.chatExpanded,false);assert.equal(context.expanded,false);assert.equal(context.pickerOpen,false);
  context.setExpanded(true);assert.equal(context.chatExpanded,false);
@@ -14,7 +14,7 @@ test('pin shortcut opens chat, ignores key repeat, and blocks automatic collapse
  const messages=[];
  const context=vm.createContext({expanded:false,chatExpanded:false,chatPinned:false,pinShortcutHeld:false,
   pickerOpen:false,forcedVisible:false,hideTimer:null,suspended:true,hiddenByShortcut:true,hotkeyHeld:true,
-  emit:(...args)=>messages.push(args),isActive:()=>false,scheduleHide(){},updateVisibility(){},mount(){},islandWindow:{show(){},focus(){}}});
+  emit:(...args)=>messages.push(args),isActive:()=>false,scheduleHide(){},updateVisibility(){},mount(){},focusIslandWindow:()=>true,islandWindow:{show(){},focus(){}}});
  vm.runInContext(source.slice(source.indexOf('function setChatPinned('),source.indexOf('function openSettings(')),context);
  vm.runInContext(source.slice(source.indexOf('function handleHotkey('),source.indexOf('module.exports=')),context);
  context.handleHotkey('chat-pin');
