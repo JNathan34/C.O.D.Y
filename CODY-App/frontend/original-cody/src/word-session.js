@@ -16,6 +16,7 @@ const Retry=/^(?:please )?try(?: it)? again$/i;
 const DefaultDraft=/^(?:introduce yourself|(?:write|draft|compose|type|add|insert) (?:something|some (?:stuff|text|words)|(?:a |an )?(?:brief |short )?introduction)(?: (?:introducing yourself|about (?:yourself|you|c\.?o\.?d\.?y\.?)))?)$/i;
 const TopicRequest=/^(?:tell me (?:more )?about|describe(?: to me)?|explain(?: to me)?|say something about|(?:write|draft|compose)(?: me)? about)\s+(.+)$/i;
 const CompoundEdit=/(?:\b(?:and|then)\s+|[,;]\s*)(?:then\s+)?(?:please\s+)?(?:save|export|format|replace|revise|insert|add|bold|underline|delete|move|open|make|use)\b|\b(?:instead of|replace|rewrite|revise|at the end|at the top|heading|page break|attached|bullet points)\b/i;
+const InlineWordDraft=/^(?:write|type|put|add|insert)\s+(?:in|into|inside|on|onto)\s+(?:(?:this|the|my|a)\s+)?(?:Word\s+)?(?:document|doc)\s+(.+)$/i;
 const Introduction='Hi, I’m C.O.D.Y., a Windows desktop assistant. You can talk to me or type a request. I can help you draft text, explain what’s on your screen, and point out details with drawings.';
 
 function answerTransfer(text,wordSelected=false){
@@ -38,6 +39,10 @@ function answerTransfer(text,wordSelected=false){
 function simpleDraft(text,{explicitWord=false}={}){
   const command=commandText(text,{imperativeOnly:true});
   const request=command.replace(WordDestination,' ').replace(/ +/g,' ').trim();
+  // Destination-first requests such as “type in the document the difference
+  // between …” are prose drafts, not ambiguous document-edit plans.
+  const inline=InlineWordDraft.exec(request);
+  if(inline?.[1]?.trim())return 'prose';
   if(explicitWord&&request===command)return null;
   if(/^(?:write|draft|compose)$/i.test(request))return 'needs-topic';
   if(/^type$/i.test(request))return 'needs-text';

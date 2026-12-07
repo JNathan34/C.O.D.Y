@@ -393,6 +393,15 @@ test('original prose uses a text-only draft while compound edits keep the full p
   assert.equal(f.edits.length,4);
 });
 
+test('destination-first question requests draft the answer directly in Word',async()=>{
+  const f=fixture({planner:args=>{assert.equal(args.insertOnly,true);assert.match(args.text,/difference between ont and a modem/i);return {steps:[paragraph]};}});
+  assert.equal((await f.send('type in the document the difference between ont and a modem')).word,true);
+  await f.settled();
+  assert.equal(f.edits.length,1);
+  assert.equal(f.edits[0].args.plan.steps[0].text,paragraph.text);
+  assert.equal(f.messages.at(-1).text,'Updated Notes.docx using local Word commands.');
+});
+
 test('routine formatting and a chosen right-wrapped picture execute without an AI request',async()=>{
   const f=fixture({planner:()=>assert.fail('Routine formatting must stay local')});
   await f.send('set font size to 12','plugin:word');await f.settled();
