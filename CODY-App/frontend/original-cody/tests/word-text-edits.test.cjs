@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {directPlan,validatePlan,wordIntent}=require('../src/control/word-document');
-const {revisionTarget}=require('../src/control/word-text-edits');
+const {revisionTarget,bulletRequest,bulletText}=require('../src/control/word-text-edits');
 const {WordSession}=require('../src/word-session');
 const {ComputerController}=require('../src/control/controller');
 test('direct text deletion and literal replacement retain exact Word targets and wording',()=>{
@@ -76,4 +76,21 @@ test('direct deletion uses local Word commands without contacting a model',async
   assert.equal(f.word.matches('delete paragraph 2','one'),true);
   await f.word.run({chatId:'one',text:'delete paragraph 2'});
   assert.equal(f.requests.length,0);assert.deepEqual(f.edits[0].args.plan.steps,[{type:'delete',scope:'paragraph',paragraph:2}]);
+});
+
+test('bullet requests recognise conversational follow-ups and explicit answer selections',()=>{
+ assert.deepEqual(bulletRequest('can you put it in bullet points'),{previous:true});
+ assert.deepEqual(bulletRequest('Rewrite the answer as bullets in Word'),{previous:true});
+ assert.deepEqual(bulletRequest('put the selected text into bullet points'),{scope:'selection'});
+ assert.deepEqual(bulletRequest('turn paragraphs 2 to 3 into a bulleted list'),{scope:'paragraph',paragraph:2,through:3});
+ for(const text of ['what are bullet points','do not put it in bullet points','put it in bullet points and email it','write a report about bullet points'])assert.equal(bulletRequest(text),null);
+ assert.equal(bulletText('First fact. Second fact.\r\nThird fact.'),'First fact.\rSecond fact.\rThird fact.');
+ assert.equal(bulletText('• Costs £12.50 per month.\r• Works in the U.K.'),'Costs £12.50 per month.\rWorks in the U.K.');
+});
+
+test('exact answer ranges require matching text and cannot become unbounded deletions',()=>{
+ const step={type:'replace',scope:'range',start:10,end:15,expectedText:'Hello',text:'Revised',list:'bullet'};
+ assert.deepEqual(validatePlan({steps:[step]}).steps[0],step);
+ for(const change of [{start:-1},{end:14},{expectedText:''},{type:'delete'},{paragraph:2},{scope:'selection'}])
+  assert.throws(()=>validatePlan({steps:[{...step,...change}]}));
 });

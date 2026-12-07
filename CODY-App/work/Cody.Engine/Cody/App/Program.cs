@@ -27,6 +27,11 @@ public static class Program
 	[STAThread]
 	private static int Main(string[] args)
 	{
+        int identityResult = Cody.CodyProcessIdentity.Configure();
+        if(args.Contains("--cody-process-identity-test")){
+            Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { appId=Cody.CodyProcessIdentity.Current(),result=identityResult,processId=Environment.ProcessId }));
+            return identityResult == 0 ? 0 : 1;
+        }
         if(args.Contains("--cody-vad-test"))return Cody.CodyVoiceActivity.Test(args.Last());
         if(args.Contains("--cody-wake"))return Cody.CodyKeywordListener.Run(args);
         // Browser helpers can launch this executable directly. In an installed

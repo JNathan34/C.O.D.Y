@@ -137,25 +137,31 @@ function installNativeIpc({ipcMain,engine,store,sendUI,getState,getWindow,utilit
   }
   function wordRoute(text,chatId,capabilityId,route,files,currentMessageId){
     if((!capabilityId||capabilityId==='plugin:word')&&!route&&!files?.length){
+      const bullets=wordSession.bulletFollowUp(text,store.chat(chatId)?.messages,currentMessageId,capabilityId==='plugin:word');
+      if(bullets)return {bullets};
       const transfer=wordSession.transfer(text,store.chat(chatId)?.messages,currentMessageId,capabilityId==='plugin:word');
       if(transfer)return {transfer};
+      const natural=wordSession.natural(text,store.chat(chatId)?.messages,currentMessageId);
+      if(natural)return {natural};
     }
     if(wordSession.matches(text,chatId,capabilityId,route))return {retry:null};
     if(capabilityId||route||files?.length)return null;
     const retry=wordSession.followUp(text,store.chat(chatId)?.messages,currentMessageId);
     return retry?{retry}:null;
   }
-  async function runWord(operation,text,{retry=null,transfer=null}={}){
+  async function runWord(operation,text,{retry=null,transfer=null,bullets=null,natural=null}={}){
     operation.word=true;operation.abort??=new AbortController();
     if(!operation.user)operation.user=sendMessage('user',text);
     sendUI('busy',{busy:true});publishProgress(operation,'Reading the Word document…');
     const result=await wordSession.run({chatId:operation.chatId,text,files:operation.files||[],signal:operation.abort.signal,
-      wordSelected:operation.capabilityId==='plugin:word',retry,transfer,
+      wordSelected:operation.capabilityId==='plugin:word',retry,transfer,bullets,natural,
       onProgress:message=>{if(active===operation)publishProgress(operation,message);}
     });
     if(active!==operation)return result;
     operation.cancelled=result.cancelled;
     operation.answer=sendMessage('assistant',result.reply);
+    if(result.result?.wordEdit)operation.answer.wordEdit=result.result.wordEdit;
+    if(result.result?.wordContext||result.context)operation.answer.wordContext=result.result?.wordContext||result.context;
     if(result.sourceId)operation.answer.wordTransferSourceId=result.sourceId;
     if(!result.question&&!result.cancelled&&operation.attachmentBatch?.ids.length)
       await attachments.clearSent(operation.chatId,operation.attachmentBatch.ids);

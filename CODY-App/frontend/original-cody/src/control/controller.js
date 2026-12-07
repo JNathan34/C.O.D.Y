@@ -53,7 +53,7 @@ function ensureArgs(action,args){
     case 'word.edit':return validateWordArgs(args);
     case 'word.document':{
       const plan=wordDocument.validatePlan(args.plan,{images:args.images,paths:args.paths,allowSave:args.allowSave});
-      if(!plan.steps.some(step=>step.type==='open')&&
+      if(!plan.steps.some(step=>['open','new-document'].includes(step.type))&&
         (!args.target||typeof args.target.fullName!=='string'||typeof args.target.fingerprint!=='string'||
           !/^-?\d+$/.test(args.target.window)||!Number.isInteger(args.target.start)||!Number.isInteger(args.target.end)))
         throw Error('Choose the Word document before preparing edits.');

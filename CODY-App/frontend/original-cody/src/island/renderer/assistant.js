@@ -305,6 +305,7 @@
     const result=await api.sendMessage({chatId:app.data.activeChatId,text,mode:app.mode,voice:voiceRequest,...(capabilityId?{capabilityId,mention:selectedMention}:{})});
     if(result?.error||result?.blocked){note(result.error||'Request blocked');return result;}
     if(!result?.cancelled&&quickMessage===undefined){$('quick-input').value='';window.CODYMentions?.clear();island.updateInput();}
+    if(result?.started)island.messageSent();
     return result;
   }
   island.onQuickMessage=async text=>{

@@ -60,10 +60,55 @@ internal static class CodyWordPlan
                 {"type":"save"}
                 {"type":"save-as","path":"exact user-specified .docx path"}
                 {"type":"export-pdf","path":"exact user-specified .pdf path"}
+                {"type":"table","data":[["Heading","Heading"],["Cell","Cell"]],"header":true,"scope":"cursor|selection|paragraph","replaceSource":false}
+                {"type":"table-cell","table":1,"row":2,"column":1,"text":"new cell text"}
+                {"type":"table-row","table":1,"row":2,"action":"before|after|delete","cells":["value","value"]}
+                {"type":"table-column","table":1,"column":2,"action":"before|after|delete","cells":["heading","value"]}
+                {"type":"table-delete","table":1}
+                {"type":"table-format","table":1,"header":true,"borders":true,"autoFit":"contents|window|fixed"}
+                {"type":"header","text":"text","align":"left|center|right","section":1}
+                {"type":"footer","text":"text","align":"left|center|right","section":1}
+                {"type":"page-numbers","location":"header|footer","align":"left|center|right","start":1}
+                {"type":"comment","scope":"selection|paragraph","paragraph":1,"text":"review comment"}
+                {"type":"footnote","scope":"cursor|selection|paragraph","text":"note"}
+                {"type":"endnote","scope":"cursor|selection|paragraph","text":"note"}
+                {"type":"page-layout","orientation":"portrait|landscape","paper":"a4|letter|legal","columns":1,"topMargin":72,"bottomMargin":72,"leftMargin":72,"rightMargin":72}
+                {"type":"track-changes","enabled":true}
+                {"type":"find-replace","find":"literal text","replace":"literal replacement","scope":"selection|document","all":false,"matchCase":false,"wholeWord":false}
+                {"type":"hyperlink","text":"link label","address":"https://example.com"}
+                {"type":"table-of-contents","from":1,"to":3}
+                {"type":"update-fields"}
+                {"type":"new-document"}
                 Formatting fields on paragraph, replace and format steps may be
                 style normal/title/heading1/heading2/label, bold/italic/underline booleans,
                 fontSize 6..72, align left/center/right/justify, spaceBefore/spaceAfter 0..72,
-                lineSpacing 1..2, list none/bullet/number.
+                lineSpacing 1..3, list none/bullet/number, fontName (a real font name),
+                color (#RRGGBB), highlight none/yellow/green/cyan/pink/blue/red/grey,
+                strike/superscript/subscript/keepWithNext/pageBreakBefore booleans,
+                leftIndent/rightIndent 0..144 and firstLineIndent -72..72 points.
+                Tables have 1..50 rows, 1..12 columns of plain strings, the same column
+                count in each row. Use existing table data from context, never guess cell
+                values. Table indices are 1-based. Do not delete tables unless requested.
+                Header/footer section is optional; omit it to update all sections.
+                Margins are points, 18..144. Columns 1..3. Notes/comments up to 4000 chars.
+                Find and replace is literal, not a regex; all=true only when the user asks
+                for all occurrences. Hyperlinks must be http, https or mailto addresses.
+                These are all direct Word operations and never require Computer Use.
+                Natural follow-ups refer to followUp.focusTarget when supplied, rather
+                than the whole document. When it is a range, its expectedText is the exact
+                previous answer. For revisions return one replace step with revised prose;
+                the local editor binds it to that exact range. For formatting return format
+                steps. To turn that text into a table, return one table step with the complete
+                data and replaceSource=true. Do not leave the old answer alongside the table.
+                Use selectedText when the user selected new text. Ask one concise question
+                only when the requested content or target truly cannot be determined.
+                When creatingNewDocument is true, create the requested content for a blank
+                new document. A new-document step may appear first, followed by its contents.
+                Never create a new document merely to format or revise an existing document.
+                If asked to read a question and answer it in Word, preserve the question and
+                insert the actual answer below it. This is a writing task, not an answer-only
+                response. Use document context to resolve everyday references such as this,
+                that, the answer, make it clearer, add a comparison and finish these questions.
                 Picture dimensions are in points. Width 36..500. Optional cropLeft/cropRight/
                 cropTop/cropBottom 0..500 and top 0..500. Wrap square/tight/inline/top-bottom.
                 Picture indices refer to existing floating pictures; image indices refer ONLY

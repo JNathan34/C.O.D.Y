@@ -117,7 +117,7 @@ async function editWord(args,{runner=runPowerShell,target,signal}={}){
   if(!target?.fingerprint)throw Error('Select an open Word document first.');
   const result=await wordDocument.execute({steps:[{type:'insert',text:clean.text}]},target,{runner,signal});
   if(result.cancelled)return result;
-  return {message:'Text inserted in Word.',document:result.document,operation:'insert'};
+  return {message:'Text inserted in Word.',document:result.document,operation:'insert',...(result.wordEdit?{wordEdit:result.wordEdit}:{}),...(result.wordContext?{wordContext:result.wordContext}:{})};
  }
  const raw=await runner(wordScript(clean,target),{timeout:18000});
  let data;try{data=typeof raw==='string'?JSON.parse(raw):raw;}catch{throw Error('Word did not confirm editing operation.');}

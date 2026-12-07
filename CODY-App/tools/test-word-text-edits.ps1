@@ -92,6 +92,24 @@ try{
     $fixtureDoc.Range(0,8).Text='User edit'
     $failed=$false;try{InvokeHelper 'execute' @{steps=@(@{type='delete';scope='paragraph';paragraph=1})} $snapshot.target|Out-Null}catch{$failed=$true}
     Check ($failed -and [string]$fixtureDoc.Content.Text -ceq "User edit`r") 'A stale document snapshot cannot overwrite a later user edit'
+    ResetText "Keep this question?`r"
+    $testWord.Selection.SetRange($fixtureDoc.Content.End-1,$fixtureDoc.Content.End-1)
+    $written=Edit @(@{type='paragraph';text='First fact. Second fact.';style='normal'})
+    $answer=$written.wordEdit
+    Check ($answer -and $answer.text -ceq "First fact. Second fact.`r") 'Written answer remembers its verified text and exact range'
+    Check ($answer.fingerprint -ceq (InvokeHelper 'snapshot').target.fingerprint) 'Written answer fingerprint matches the completed Word document'
+    $before=[string]$fixtureDoc.Content.Text
+    $bulleted=Edit @(@{type='replace';scope='range';start=$answer.start;end=$answer.end;expectedText=$answer.text;text="First fact.`rSecond fact.";list='bullet'})
+    Check ([string]$fixtureDoc.Content.Text -ceq "Keep this question?`rFirst fact.`rSecond fact.`r`r") 'Bullet rewrite replaces the old answer and preserves the question'
+    Check ($fixtureDoc.Paragraphs.Item(1).Range.ListFormat.ListType -eq 0) 'Question retains its original non-list formatting'
+    Check ($fixtureDoc.Paragraphs.Item(2).Range.ListFormat.ListType -eq 2 -and $fixtureDoc.Paragraphs.Item(3).Range.ListFormat.ListType -eq 2) 'Each answer sentence is a real Word bullet'
+    Check ($bulleted.wordEdit.text -ceq "First fact.`rSecond fact.") 'Rewritten answer remains available for later follow-ups'
+    [void]$fixtureDoc.Undo(1)
+    Check ([string]$fixtureDoc.Content.Text -ceq $before) 'One Undo restores the plain answer after bullet conversion'
+    Refuse @(@{type='replace';scope='range';start=$answer.start;end=$answer.end;expectedText=('X'*$answer.text.Length);text='Wrong';list='bullet'}) 'A changed answer cannot be replaced using stale text positions'
+    ResetText "Question and answer share a paragraph.`r"
+    $testWord.Selection.SetRange(13,20)
+    Refuse @(@{type='replace';scope='selection';text='Answer only';list='bullet'}) 'Partial answer selection cannot turn the surrounding question into a bullet'
     Write-Host "$script:checks live Word text-edit checks passed."
 }catch{Write-Host $_.ScriptStackTrace;throw}finally{
     $discard=0

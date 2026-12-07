@@ -65,7 +65,11 @@ if($payload.mode -eq 'reference-layout'){
     return
 }
 try {$word=[Runtime.InteropServices.Marshal]::GetActiveObject('Word.Application')}
-catch {throw 'Open Microsoft Word and choose a document first.'}
+catch {
+    if($payload.mode -eq 'execute' -and @($payload.plan.steps).Count -gt 0 -and $payload.plan.steps[0].type -eq 'new-document'){
+        $word=New-Object -ComObject Word.Application;$word.Visible=$true
+    }else{throw 'Open Microsoft Word and choose a document first.'}
+}
 
 function Fingerprint($document) {
     # Word exports fresh editing-session IDs even when content is unchanged.
@@ -75,6 +79,17 @@ function Fingerprint($document) {
     # Word regenerates these IDs when it exports a floating drawing range.
     # Keep the image data, anchor geometry, and wrap properties in the hash.
     $value=[regex]::Replace($value,'\s+wp14:(?:anchorId|editId)="[^"]*"','')
+    # Unsaved documents with comments regenerate paragraph/document IDs on each
+    # export. Canonicalise IDs while retaining their comment-thread references.
+    $value=[regex]::Replace($value,'\s+w14:textId="[^"]*"','')
+    $value=[regex]::Replace($value,'<w14:docId\b[^>]*/>','')
+    $paragraphIds=@{}
+    $value=[regex]::Replace($value,'((?:w14|w15|w16cid|w16cex):paraId(?:Parent)?=)"([^"]*)"',{
+        param($match)
+        $id=$match.Groups[2].Value
+        if(!$paragraphIds.ContainsKey($id)){$paragraphIds[$id]=$paragraphIds.Count}
+        return $match.Groups[1].Value+'"P'+$paragraphIds[$id]+'"'
+    })
     $hash=[Security.Cryptography.SHA256]::Create()
     try {return [Convert]::ToBase64String($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($value)))}
     finally {$hash.Dispose()}
@@ -99,8 +114,16 @@ function CheckedDocument {
     return $document
 }
 
+function InitialiseDocumentMetadata($document){
+    foreach($collection in @('Shapes','InlineShapes','Tables','Comments','Footnotes','Endnotes')){[void]$document.$collection.Count}
+    [void]$document.TrackRevisions;[void]$document.PageSetup.TextColumns.Count
+    foreach($section in $document.Sections){[void]$section.Headers.Item(1).Range.Text;[void]$section.Footers.Item(1).Range.Text}
+    if($document.PSObject.Methods['ComputeStatistics']){[void]$document.ComputeStatistics(2)}
+}
+
 if($payload.mode -eq 'snapshot'){
     $doc=CheckedDocument
+    InitialiseDocumentMetadata $doc
     $selection=$word.Selection.Range
     if($selection.StoryType -ne 1){throw 'Place the cursor in the main document text first.'}
     $paragraphs=@()
@@ -119,6 +142,35 @@ if($payload.mode -eq 'snapshot'){
     # Do it before fingerprinting so this snapshot cannot invalidate its own guard.
     $pictureCount=$doc.Shapes.Count
     $inlinePictureCount=$doc.InlineShapes.Count
+    $tables=@();$tableRemaining=8000
+    for($t=1;$t -le [Math]::Min($doc.Tables.Count,10) -and $tableRemaining -gt 0;$t++){
+        $table=$doc.Tables.Item($t);$rows=@();$readable=$true;$rowCount=0
+        try{
+            $rowCount=$table.Rows.Count
+            for($r=1;$r -le [Math]::Min($table.Rows.Count,20);$r++){
+                $cells=@()
+                for($c=1;$c -le [Math]::Min($table.Columns.Count,12);$c++){
+                    $cellText=([string]$table.Cell($r,$c).Range.Text).TrimEnd([char]13,[char]7)
+                    $excerpt=$cellText.Substring(0,[Math]::Min($cellText.Length,[Math]::Min(200,$tableRemaining)))
+                    $tableRemaining-=$excerpt.Length;$cells+=,$excerpt
+                }
+                $rows+=,@($cells)
+            }
+        }catch{$readable=$false}
+        $tables+=@{index=$t;data=$rows;readable=$readable;truncated=($tableRemaining -eq 0 -or $rowCount -gt 20 -or !$readable)}
+    }
+    # COM can initialise document settings when these collections are first read.
+    # Finish all context reads before taking the mutation guard fingerprint.
+    $tableCount=$doc.Tables.Count;$commentCount=$doc.Comments.Count
+    $footnoteCount=$doc.Footnotes.Count;$endnoteCount=$doc.Endnotes.Count;$trackChanges=[bool]$doc.TrackRevisions
+    $layout=$doc.PageSetup
+    $pageLayout=@{orientation=$layout.Orientation;topMargin=$layout.TopMargin;bottomMargin=$layout.BottomMargin;leftMargin=$layout.LeftMargin;rightMargin=$layout.RightMargin;columns=$layout.TextColumns.Count}
+    $runningText=@()
+    for($s=1;$s -le [Math]::Min($doc.Sections.Count,5);$s++){
+        $section=$doc.Sections.Item($s)
+        $header=[string]$section.Headers.Item(1).Range.Text;$footer=[string]$section.Footers.Item(1).Range.Text
+        $runningText+=@{section=$s;header=$header.Substring(0,[Math]::Min($header.Length,500));footer=$footer.Substring(0,[Math]::Min($footer.Length,500))}
+    }
     @{
         ok=$true
         target=@{document=$doc.Name;fullName=$doc.FullName;window=[string]$word.ActiveWindow.Hwnd;
@@ -126,13 +178,21 @@ if($payload.mode -eq 'snapshot'){
         context=@{document=$doc.Name;paragraphs=$paragraphs;paragraphCount=$doc.Paragraphs.Count;currentParagraph=$currentParagraph;truncated=($remaining -le 0 -or $doc.Paragraphs.Count -gt 120);
             selectedText=([string]$selection.Text).Substring(0,[Math]::Min(([string]$selection.Text).Length,8000));
             selectionTruncated=(([string]$selection.Text).Length -gt 8000);
-            pictureCount=$pictureCount;inlinePictureCount=$inlinePictureCount;readOnly=[bool]$doc.ReadOnly}
+            pictureCount=$pictureCount;inlinePictureCount=$inlinePictureCount;readOnly=[bool]$doc.ReadOnly;
+            tables=$tables;tableCount=$tableCount;commentCount=$commentCount;footnoteCount=$footnoteCount;endnoteCount=$endnoteCount;trackChanges=$trackChanges;pageLayout=$pageLayout;runningText=$runningText}
     }|ConvertTo-Json -Depth 8 -Compress
     return
 }
 if($payload.mode -ne 'execute'){throw 'Unsupported Word document operation.'}
 $steps=@($payload.plan.steps)
 if(!$steps.Count){throw 'Choose a Word document edit.'}
+if($steps.Count -eq 1 -and $steps[0].type -eq 'new-document'){
+    $doc=$word.Documents.Add();$doc.Activate()
+    InitialiseDocumentMetadata $doc
+    @{ok=$true;completed=1;document=$doc.Name;execution='Word COM';message='New document created.';
+      wordContext=@{document=$doc.Name;fullName=$doc.FullName;window=[string]$word.ActiveWindow.Hwnd;fingerprint=(Fingerprint $doc)}}|ConvertTo-Json -Depth 4 -Compress
+    return
+}
 if($steps.Count -eq 1 -and $steps[0].type -eq 'open'){
     $file=[IO.Path]::GetFullPath($steps[0].path)
     if(!(Test-Path -LiteralPath $file -PathType Leaf)){throw 'The Word document could not be found.'}
@@ -146,13 +206,42 @@ if($steps.Count -eq 1 -and $steps[0].type -eq 'open'){
         finally {$word.AutomationSecurity=$security}
     }
     $doc.Activate()
-    @{ok=$true;completed=1;document=$doc.Name;message='Document opened in Word.';execution='Word COM'}|ConvertTo-Json -Compress
+    @{ok=$true;completed=1;document=$doc.Name;message='Document opened in Word.';execution='Word COM';
+      wordContext=@{document=$doc.Name;fullName=$doc.FullName;window=[string]$word.ActiveWindow.Hwnd;fingerprint=(Fingerprint $doc)}}|ConvertTo-Json -Depth 4 -Compress
     return
+}
+$createdDocument=$false;$previousDocument=$null
+if($steps.Count -gt 1 -and $steps[0].type -eq 'new-document'){
+    $previousDocument=$word.ActiveDocument
+    $doc=$word.Documents.Add();$doc.Activate();$createdDocument=$true
+    InitialiseDocumentMetadata $doc
+    $payload.target=@{document=$doc.Name;fullName=$doc.FullName;window=[string]$word.ActiveWindow.Hwnd;
+        fingerprint=(Fingerprint $doc);start=[int]$word.Selection.Start;end=[int]$word.Selection.End;saved=$false}
+    $steps=@($steps | Select-Object -Skip 1)
 }
 $doc=CheckedDocument
 if($doc.ReadOnly -or $doc.ProtectionType -ne -1){throw 'Choose an editable, unprotected Word document.'}
+if($steps.Count -eq 1 -and $steps[0].type -eq 'undo'){
+    $step=$steps[0]
+    if((Fingerprint $doc) -cne $step.expectedFingerprint -or !$step.undoFingerprint){throw 'The document changed since the last C.O.D.Y. edit. Use Undo in Word to choose what to undo.'}
+    $undone=$doc.Undo(1)
+    if(!$undone){throw 'Word could not undo the previous edit. No change was made.'}
+    if((Fingerprint $doc) -cne $step.undoFingerprint){
+        if($doc.Redo(1) -and (Fingerprint $doc) -ceq $step.expectedFingerprint){throw 'Word could not verify that Undo belonged to my last edit, so it was restored.'}
+        throw 'Word could not verify the previous edit was undone or restored. Check the document before continuing.'
+    }
+    @{ok=$true;completed=1;document=$doc.Name;execution='Word COM';message='Last C.O.D.Y. edit undone.';
+      wordContext=@{document=$doc.Name;fullName=$doc.FullName;window=[string]$word.ActiveWindow.Hwnd;fingerprint=(Fingerprint $doc)}}|ConvertTo-Json -Depth 4 -Compress
+    return
+}
 
 function TargetRange($step) {
+    if($step.scope -eq 'range'){
+        if($null -eq $step.start -or $null -eq $step.end -or $step.start -lt 0 -or $step.end -le $step.start -or $step.end -gt $doc.Content.End){throw 'Choose a verified Word text range.'}
+        $exact=$doc.Range([int]$step.start,[int]$step.end)
+        if([string]$exact.Text -cne [string]$step.expectedText){throw 'The intended Word text changed. Select it and try again.'}
+        return $exact
+    }
     if($step.paragraph){
         if($step.paragraph -lt 1 -or $step.paragraph -gt $doc.Paragraphs.Count){throw 'That paragraph is no longer available.'}
         if($null -ne $step.through){
@@ -171,15 +260,26 @@ function TargetRange($step) {
 }
 
 function TextEditRange($step) {
-    if($step.scope -and $step.scope -notin 'selection','paragraph'){throw 'Choose selected text or a paragraph to edit.'}
+    if($step.scope -and $step.scope -notin 'selection','paragraph','range'){throw 'Choose selected text or a paragraph to edit.'}
     if($step.type -eq 'delete' -and !$step.scope -and !$step.paragraph){throw 'Choose the text to delete.'}
-    $range=if($step.paragraph -or $step.scope -eq 'paragraph'){(TargetRange $step).Duplicate}else{$script:selection.Duplicate}
+    if($step.scope -eq 'range'){
+        if($step.type -notin 'replace','delete' -or $null -eq $step.start -or $null -eq $step.end -or
+           $step.start -lt 0 -or $step.end -le $step.start -or $step.end -gt $doc.Content.End -or
+           ([string]$step.expectedText).Length -ne ($step.end-$step.start)) {throw 'Choose a verified answer range to rewrite.'}
+        $range=$doc.Range([int]$step.start,[int]$step.end)
+        if([string]$range.Text -cne [string]$step.expectedText){throw 'The previous answer changed. Select the answer text and try again.'}
+    }else{
+        $range=if($step.paragraph -or $step.scope -eq 'paragraph'){(TargetRange $step).Duplicate}else{$script:selection.Duplicate}
+    }
     if($range.StoryType -ne 1 -or $range.Start -eq $range.End){throw 'Select the text to edit in the main Word document first.'}
     if($range.InlineShapes.Count -gt 0 -or ([string]$range.Text).Contains([char]1)){
         throw 'This text contains an embedded picture. Select text beside the picture to edit it.'
     }
     if($range.Fields.Count -gt 0 -or ([string]$range.Text).Contains([char]7)){
         throw 'Select plain text outside fields and table boundaries to edit it.'
+    }
+    if($range.Footnotes.Count -gt 0 -or $range.Endnotes.Count -gt 0){
+        throw 'Select text beside the note references so the existing footnotes and endnotes remain unchanged.'
     }
     if($step.type -eq 'delete'){
         foreach($shape in $doc.Shapes){
@@ -188,8 +288,12 @@ function TextEditRange($step) {
     }
     # Keep Word's mandatory final paragraph mark. Rewrites also keep the final
     # marker of a numbered/current paragraph so the next paragraph stays intact.
-    if($range.End -eq $doc.Content.End -or ($step.type -eq 'replace' -and ($step.paragraph -or $step.scope -eq 'paragraph'))){
+    if($range.End -eq $doc.Content.End -or ($step.type -eq 'replace' -and ($step.paragraph -or $step.scope -eq 'paragraph' -or $step.list -eq 'bullet'))){
         if(([string]$range.Text).EndsWith("`r")){$range.MoveEnd(1,-1)|Out-Null}
+    }
+    if($step.list -eq 'bullet' -and ($range.Start -ne $range.Paragraphs.Item(1).Range.Start -or
+       $range.End -ne $range.Paragraphs.Item($range.Paragraphs.Count).Range.End-1)){
+        throw 'Select complete answer paragraphs so the question and neighbouring text keep their formatting.'
     }
     if($range.Start -eq $range.End -and $step.type -eq 'delete'){throw 'The chosen paragraph is already empty.'}
     return $range
@@ -202,12 +306,22 @@ function ApplyFormat($range,$step) {
         $range.Font.Reset()
         if($step.style -eq 'label'){$range.Font.Bold=-1}
     }
-    foreach($property in @('bold','italic','underline')){
+    foreach($property in @('bold','italic','underline','superscript','subscript')){
         if($null -ne $step.$property){
             $value=if($step.$property){-1}else{0}
             if($property -eq 'underline'){$value=if($step.$property){1}else{0}}
             $range.Font.$property=$value
         }
+    }
+    if($null -ne $step.strike){$range.Font.StrikeThrough=if($step.strike){-1}else{0}}
+    if($step.fontName){$range.Font.Name=[string]$step.fontName}
+    if($step.color){
+        $hex=([string]$step.color).TrimStart('#')
+        $range.Font.Color=[Convert]::ToInt32($hex.Substring(0,2),16)+256*[Convert]::ToInt32($hex.Substring(2,2),16)+65536*[Convert]::ToInt32($hex.Substring(4,2),16)
+    }
+    if($step.highlight){$range.HighlightColorIndex=@{none=0;yellow=7;green=4;cyan=3;pink=5;blue=2;red=6;grey=16}[[string]$step.highlight]}
+    foreach($property in @('leftIndent','rightIndent','firstLineIndent','keepWithNext','pageBreakBefore')){
+        if($null -ne $step.$property){$range.ParagraphFormat.$property=$step.$property}
     }
     if($null -ne $step.fontSize){$range.Font.Size=[single]$step.fontSize}
     if($step.align){$range.ParagraphFormat.Alignment=@{left=0;center=1;right=2;justify=3}[[string]$step.align]}
@@ -320,6 +434,40 @@ function CheckEditCancelled {
     }
 }
 
+function CheckedTable($number){
+    if($number -lt 1 -or $number -gt $doc.Tables.Count){throw 'Choose an existing table number.'}
+    return $doc.Tables.Item([int]$number)
+}
+function PlainCell($table,$row,$column){
+    try{$cell=$table.Cell([int]$row,[int]$column)}catch{throw 'Choose an existing cell in an unmerged table.'}
+    if($cell.Range.Fields.Count -or $cell.Range.InlineShapes.Count){throw 'Edit a plain text cell without fields or pictures.'}
+    return $cell
+}
+function ReplaceMatches($step){
+    $search=if($step.scope -eq 'document'){$doc.Content.Duplicate}else{$script:selection.Duplicate}
+    if($search.Start -eq $search.End){throw 'Select the text to search, or ask to replace throughout the document.'}
+    $offset=$search.Start;$ranges=@()
+    $pattern=[regex]::Escape([string]$step.find)
+    if($step.wholeWord){$pattern='(?<![\p{L}\p{N}_])'+$pattern+'(?![\p{L}\p{N}_])'}
+    $options=[Text.RegularExpressions.RegexOptions]::CultureInvariant
+    if(!$step.matchCase){$options=$options -bor [Text.RegularExpressions.RegexOptions]::IgnoreCase}
+    $found=[regex]::Matches([string]$search.Text,$pattern,$options)
+    if($step.all -and $found.Count -gt 1000){throw 'Replace at most 1,000 matches in one request.'}
+    foreach($match in $found){
+        CheckEditCancelled
+        $range=$doc.Range($offset+$match.Index,$offset+$match.Index+$match.Length)
+        if($range.Fields.Count -or $range.InlineShapes.Count -or ([string]$range.Text).IndexOfAny(@([char]1,[char]7,[char]13)) -ge 0){throw 'Find and replace supports plain text within paragraphs.'}
+        $ranges+=,$range
+        if(!$step.all){break}
+    }
+    if(!$ranges.Count){throw 'That text was not found in the chosen Word text.'}
+    for($i=$ranges.Count-1;$i -ge 0;$i--){
+        CheckEditCancelled
+        $ranges[$i].Text=[string]$step.replace
+        if([string]$ranges[$i].Text -cne [string]$step.replace){throw 'Word could not verify a text replacement.'}
+    }
+}
+
 function WriteTypedText($cursor,[string]$text) {
     $caret=$cursor.Duplicate
     $caret.Collapse(1)
@@ -363,11 +511,14 @@ $charactersPerFrame=[int][Math]::Max(1,[Math]::Ceiling($typingLength/900))
 $script:selection=$word.Selection.Range.Duplicate
 $script:cursor=$script:selection.Duplicate
 $script:cursor.Collapse(1)
-$completed=0
+$completed=if($createdDocument){1}else{0}
 $editing=$false
 $undoStarted=$false
 $fileWriting=$false
 $script:typingInterrupted=$false
+$writtenStart=$null;$writtenEnd=$null
+$trackWriting=(@($steps | Where-Object {$_.type -notin 'paragraph','insert'}).Count -eq 0) -or
+    ($steps.Count -eq 1 -and $steps[0].type -in 'replace','format')
 try {
     # Bind edits to the original ranges before any text changes. Word updates
     # these live ranges as earlier edits shift paragraph numbers and positions.
@@ -410,6 +561,7 @@ try {
                 $range=WriteTypedText $script:cursor ($text+"`r")
                 if($range.Text -cne $text+"`r"){throw 'Word could not verify an inserted paragraph.'}
                 ApplyFormat $range $step
+                if($null -eq $writtenStart){$writtenStart=$range.Start};$writtenEnd=$range.End
                 $script:cursor=$range.Duplicate
                 $script:cursor.Collapse(0)
             }
@@ -418,20 +570,27 @@ try {
                 $text=([string]$step.text).Replace("`r`n","`r").Replace("`n","`r")
                 $range=WriteTypedText $script:cursor $text
                 if($range.Text -cne $text){throw 'Word could not verify the typed text.'}
+                if($null -eq $writtenStart){$writtenStart=$range.Start};$writtenEnd=$range.End
                 $script:cursor=$range.Duplicate
                 $script:cursor.Collapse(0)
             }
             'replace' {
-                $range=$editRanges[$completed]
+                $range=$editRanges[$completed-$(if($createdDocument){1}else{0})]
                 $editing=$true
                 $text=([string]$step.text).Replace("`r`n","`r").Replace("`n","`r")
                 ReviseText $range $text
                 ApplyFormat $range $step
+                if($step.list -eq 'bullet'){
+                    foreach($paragraph in $range.Paragraphs){
+                        if($paragraph.Range.ListFormat.ListType -ne 2){throw 'Word could not verify the bullet points.'}
+                    }
+                }
+                if($null -eq $writtenStart){$writtenStart=$range.Start};$writtenEnd=$range.End
                 $script:cursor=$range.Duplicate
                 $script:cursor.Collapse(0)
             }
             'delete' {
-                $range=$editRanges[$completed]
+                $range=$editRanges[$completed-$(if($createdDocument){1}else{0})]
                 $start=$range.Start
                 $length=$range.End-$range.Start
                 $expectedEnd=$doc.Content.End-$length
@@ -444,7 +603,117 @@ try {
                 $range=TargetRange $step
                 $editing=$true
                 ApplyFormat $range $step
+                if($null -eq $writtenStart){$writtenStart=$range.Start};$writtenEnd=$range.End
             }
+            'table' {
+                $editing=$true
+                if($step.replaceSource){
+                    $sourceStep=@{type='replace';scope=$step.scope;paragraph=$step.paragraph;through=$step.through;start=$step.start;end=$step.end;expectedText=$step.expectedText}
+                    $range=TextEditRange $sourceStep;$start=$range.Start;$range.Text='';$anchor=$doc.Range($start,$start)
+                }else{$anchor=(TargetRange $step).Duplicate;$anchor.Collapse(1)}
+                if($anchor.Information(12)){throw 'Place the new table outside an existing table.'}
+                $data=@($step.data);$table=$doc.Tables.Add($anchor,$data.Count,@($data[0]).Count)
+                for($r=0;$r -lt $data.Count;$r++){
+                    for($c=0;$c -lt @($data[$r]).Count;$c++){
+                        CheckEditCancelled
+                        $cell=$table.Cell($r+1,$c+1);$cell.Range.Text=[string]$data[$r][$c]
+                        if(([string]$cell.Range.Text).TrimEnd([char]13,[char]7) -cne [string]$data[$r][$c]){throw 'Word could not verify a table cell.'}
+                    }
+                }
+                $table.Borders.Enable=-1;$table.AutoFitBehavior(2)
+                if($step.header){$table.Rows.Item(1).HeadingFormat=-1;$table.Rows.Item(1).Range.Font.Bold=-1}
+                $script:cursor=$doc.Range($table.Range.End,$table.Range.End)
+            }
+            'table-cell' {
+                $table=CheckedTable $step.table;$cell=PlainCell $table $step.row $step.column
+                $editing=$true;$cell.Range.Text=[string]$step.text
+                if(([string]$cell.Range.Text).TrimEnd([char]13,[char]7) -cne [string]$step.text){throw 'Word could not verify the updated cell.'}
+            }
+            'table-row' {
+                $table=CheckedTable $step.table
+                if($step.row -gt $table.Rows.Count -or $step.row -lt 1){throw 'Choose an existing table row.'}
+                if($step.cells -and @($step.cells).Count -ne $table.Columns.Count){throw 'Supply one value per table column.'}
+                $editing=$true
+                if($step.action -eq 'delete'){
+                    if($table.Rows.Count -eq 1){throw 'Ask to remove the table to delete its final row.'}
+                    $table.Rows.Item([int]$step.row).Delete()
+                }else{
+                    $at=[int]$step.row;if($step.action -eq 'after'){$at++}
+                    $row=if($at -gt $table.Rows.Count){$table.Rows.Add()}else{$table.Rows.Add($table.Rows.Item($at))}
+                    for($c=0;$c -lt @($step.cells).Count;$c++){if($null -ne $step.cells){$row.Cells.Item($c+1).Range.Text=[string]$step.cells[$c]}}
+                }
+            }
+            'table-delete' {$table=CheckedTable $step.table;$editing=$true;$table.Delete()}
+            'table-column' {
+                $table=CheckedTable $step.table
+                if($step.column -gt $table.Columns.Count -or $step.column -lt 1){throw 'Choose an existing table column.'}
+                if($step.cells -and @($step.cells).Count -ne $table.Rows.Count){throw 'Supply one value per table row.'}
+                $editing=$true
+                if($step.action -eq 'delete'){
+                    if($table.Columns.Count -eq 1){throw 'Ask to remove the table to delete its final column.'}
+                    $table.Columns.Item([int]$step.column).Delete()
+                }else{
+                    $at=[int]$step.column;if($step.action -eq 'after'){$at++}
+                    $column=if($at -gt $table.Columns.Count){$table.Columns.Add()}else{$table.Columns.Add($table.Columns.Item($at))}
+                    for($r=0;$r -lt @($step.cells).Count;$r++){if($null -ne $step.cells){$column.Cells.Item($r+1).Range.Text=[string]$step.cells[$r]}}
+                }
+            }
+            'table-format' {
+                $table=CheckedTable $step.table;$editing=$true
+                if($null -ne $step.header){$table.Rows.Item(1).HeadingFormat=if($step.header){-1}else{0};$table.Rows.Item(1).Range.Font.Bold=if($step.header){-1}else{0}}
+                if($null -ne $step.borders){$table.Borders.Enable=if($step.borders){-1}else{0}}
+                if($step.autoFit){$table.AutoFitBehavior(@{fixed=0;contents=1;window=2}[[string]$step.autoFit])}
+            }
+            {$_ -in 'header','footer'} {
+                $sections=if($step.section){@($doc.Sections.Item([int]$step.section))}else{@($doc.Sections)}
+                foreach($section in $sections){
+                    $part=if($step.type -eq 'header'){$section.Headers.Item(1)}else{$section.Footers.Item(1)}
+                    $editing=$true
+                    if($step.section -and $section.Index -gt 1){$part.LinkToPrevious=$false}
+                    $part.Range.Text=[string]$step.text
+                    ApplyFormat $part.Range $step
+                    if(([string]$part.Range.Text).TrimEnd([char]13) -cne ([string]$step.text).TrimEnd([char]13)){throw 'Word could not verify the header or footer.'}
+                }
+            }
+            'page-numbers' {
+                $editing=$true
+                foreach($section in $doc.Sections){
+                    $part=if($step.location -eq 'header'){$section.Headers.Item(1)}else{$section.Footers.Item(1)}
+                    if($part.PageNumbers.Count -eq 0){$part.PageNumbers.Add(@{left=0;center=1;right=2}[[string]$step.align],$true)|Out-Null}
+                    if($null -ne $step.start){$part.PageNumbers.RestartNumberingAtSection=$true;$part.PageNumbers.StartingNumber=[int]$step.start}
+                    if($part.PageNumbers.Count -lt 1){throw 'Word could not verify page numbering.'}
+                }
+            }
+            {$_ -in 'comment','footnote','endnote'} {
+                $range=(TargetRange $step).Duplicate
+                if($step.type -eq 'comment' -and $range.Start -eq $range.End){$range=$script:selection.Paragraphs.Item(1).Range.Duplicate}
+                if($range.StoryType -ne 1){throw 'Choose text in the main document for this note.'}
+                $editing=$true
+                if($step.type -eq 'comment'){$doc.Comments.Add($range,[string]$step.text)|Out-Null}
+                else{
+                    $range.Collapse(0)
+                    if($step.type -eq 'footnote'){$doc.Footnotes.Add($range,[Type]::Missing,[string]$step.text)|Out-Null}
+                    else{$doc.Endnotes.Add($range,[Type]::Missing,[string]$step.text)|Out-Null}
+                }
+            }
+            'page-layout' {
+                $editing=$true;$setup=$doc.PageSetup
+                if($step.paper){$setup.PaperSize=@{letter=2;legal=5;a4=7}[[string]$step.paper]}
+                if($step.orientation){$setup.Orientation=@{portrait=0;landscape=1}[[string]$step.orientation]}
+                foreach($property in @('topMargin','bottomMargin','leftMargin','rightMargin')){if($null -ne $step.$property){$setup.$property=[single]$step.$property}}
+                if($step.columns){$setup.TextColumns.SetCount([int]$step.columns)}
+                if($setup.PageWidth-$setup.LeftMargin-$setup.RightMargin -lt 72){throw 'The chosen page margins leave too little text space.'}
+            }
+            'track-changes' {$editing=$true;$doc.TrackRevisions=[bool]$step.enabled;if([bool]$doc.TrackRevisions -ne [bool]$step.enabled){throw 'Word could not verify change tracking.'}}
+            'find-replace' {$editing=$true;ReplaceMatches $step}
+            'hyperlink' {
+                $editing=$true;$anchor=$script:cursor.Duplicate;$anchor.Collapse(1)
+                $link=$doc.Hyperlinks.Add($anchor,[string]$step.address,[Type]::Missing,[Type]::Missing,[string]$step.text)
+                if(([uri]$link.Address).AbsoluteUri -cne ([uri][string]$step.address).AbsoluteUri){throw 'Word could not verify the hyperlink.'}
+                $script:cursor=$link.Range.Duplicate;$script:cursor.Collapse(0)
+            }
+            'table-of-contents' {$editing=$true;$anchor=$script:cursor.Duplicate;$anchor.Collapse(1);$toc=$doc.TablesOfContents.Add($anchor,$true,[int]$step.from,[int]$step.to);$script:cursor=$toc.Range.Duplicate;$script:cursor.Collapse(0)}
+            'update-fields' {$editing=$true;$doc.Fields.Update()|Out-Null;foreach($toc in $doc.TablesOfContents){$toc.Update()}}
             'picture' {$editing=$true;Picture $step}
             'picture-format' {$editing=$true;Picture $step}
             'page-break' {
@@ -488,13 +757,33 @@ try {
     if(!$fileWriting){CheckEditCancelled}
     if($undoStarted){$word.UndoRecord.EndCustomRecord();$undoStarted=$false}
     if([string]$word.ActiveWindow.Hwnd -eq $payload.target.window){$script:cursor.Select()}
+    # Pagination can materialise layout properties in a new document. Complete
+    # result metadata reads before fingerprinting the finished edit.
+    $pageCount=$doc.ComputeStatistics(2);$paragraphCount=$doc.Paragraphs.Count
+    $pictureCount=$doc.Shapes.Count;$inlinePictureCount=$doc.InlineShapes.Count
+    $wordEdit=$null
+    InitialiseDocumentMetadata $doc
+    if($trackWriting -and $null -ne $writtenStart -and $writtenEnd -gt $writtenStart -and $writtenEnd-$writtenStart -le 25000){
+        $wordEdit=@{document=$doc.Name;fullName=$doc.FullName;window=[string]$word.ActiveWindow.Hwnd;
+            fingerprint=(Fingerprint $doc);start=[int]$writtenStart;end=[int]$writtenEnd;text=[string]$doc.Range($writtenStart,$writtenEnd).Text}
+    }
+    $wordContext=@{document=$doc.Name;fullName=$doc.FullName;window=[string]$word.ActiveWindow.Hwnd;fingerprint=(Fingerprint $doc)}
+    if($editing -and !$fileWriting -and $wordContext.fingerprint -cne $payload.target.fingerprint -and
+       @($steps | Where-Object {$_.type -in 'track-changes','update-fields'}).Count -eq 0){$wordContext.undoFingerprint=$payload.target.fingerprint}
     @{ok=$true;completed=$completed;document=$doc.Name;execution='Word COM';message='Word document updated.';
-      paragraphs=$doc.Paragraphs.Count;pictures=$doc.Shapes.Count;inlinePictures=$doc.InlineShapes.Count;
-      pages=$doc.ComputeStatistics(2)}|ConvertTo-Json -Compress
+      wordContext=$wordContext;
+      wordEdit=$wordEdit;
+      paragraphs=$paragraphCount;pictures=$pictureCount;inlinePictures=$inlinePictureCount;
+      pages=$pageCount}|ConvertTo-Json -Depth 6 -Compress
 }catch{
     $failure=$_.Exception.Message
     $cancelled=$_.Exception -is [OperationCanceledException]
     if($undoStarted){$word.UndoRecord.EndCustomRecord();$undoStarted=$false}
+    if($createdDocument -and !$fileWriting){
+        $discard=0;$doc.Close([ref]$discard);if($previousDocument){$previousDocument.Activate()}
+        if($cancelled){@{ok=$true;cancelled=$true}|ConvertTo-Json -Compress;return}
+        throw ($failure+' The unfinished new document was discarded.')
+    }
     if($script:typingInterrupted){throw $failure}
     if($editing -and !$fileWriting){
         if((Fingerprint $doc) -ceq $payload.target.fingerprint){

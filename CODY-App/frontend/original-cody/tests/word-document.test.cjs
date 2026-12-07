@@ -23,13 +23,13 @@ test('Word plan accepts only attached images and explicit output paths',()=>{
   assert.throws(()=>validatePlan({steps:[{type:'paragraph',text:'hi',fontSize:1000}]}),/font/);
 });
 
-function fixture({changed=false,planner,voiceText,history=[],paragraphs=[],utilities={match:()=>null}}={}){
+function fixture({changed=false,planner,voiceText,history=[],paragraphs=[],wordEdit,wordContext,utilities={match:()=>null}}={}){
   const engine=new EventEmitter(),handlers=new Map(),calls=[],edits=[],messages=[...history];
   const wc={mainFrame:{}};
   let reads=0;
   const controller={
     readWord:async()=>({ok:true,target:{...target,...(changed&&reads++?{window:'456'}:{})},context:{paragraphs}}),
-    execute:async(action,args)=>{edits.push({action,args});return {ok:true,result:{document:'Notes.docx'}};}
+    execute:async(action,args)=>{edits.push({action,args});return {ok:true,result:{document:'Notes.docx',...(wordEdit?{wordEdit}:{}),...(wordContext?{wordContext}:{})}};}
   };
   engine.request=async(command,args)=>{
     calls.push({command,args});
@@ -62,6 +62,73 @@ function fixture({changed=false,planner,voiceText,history=[],paragraphs=[],utili
 const previousAnswer={id:'building-answer',role:'assistant',
   text:"The Burj Khalifa in Dubai is the world's tallest building, at 828 metres.",
   wordImages:['C:\\Cody\\answer-visuals\\drawing-1.png']};
+
+const writtenAnswer={...target,start:40,end:66,text:'First fact. Second fact.\r\n'};
+writtenAnswer.end=writtenAnswer.start+writtenAnswer.text.length;
+
+test('a bullet follow-up replaces the last verified Word answer without general AI or Computer Use',async()=>{
+ const f=fixture({wordEdit:writtenAnswer});
+ await f.send('introduce yourself in Word');await f.settled();
+ assert.deepEqual(f.messages.at(-1).wordEdit,writtenAnswer);
+ await f.send('can you put it in bullet points');await f.settled();
+ assert.equal(f.calls.length,0,'No model, Computer Use or agent submission');
+ assert.deepEqual(f.edits.at(-1).args.plan.steps,[{type:'replace',scope:'range',start:40,end:writtenAnswer.end,
+  expectedText:writtenAnswer.text,text:'First fact.\rSecond fact.',list:'bullet'}]);
+ assert.equal(f.edits.at(-1).args.allowSave,false);
+ assert.match(f.messages.at(-1).text,/Replaced the answer with bullet points/);
+});
+
+test('typed and spoken natural follow-ups use the direct Word planner and retain their exact answer target',async()=>{
+ for(const spoken of [false,true]){
+  const f=fixture({voiceText:'make that shorter',planner:()=>({steps:[{type:'paragraph',text:'Shorter answer.'}]}),
+   history:[{role:'assistant',text:'Updated Word.',wordEdit:writtenAnswer,wordContext:target}]});
+  if(spoken){
+   await f.invoke('native-begin');const turn=f.calls[0].args.turn;
+   f.engine.emit('transcript',{turn,text:'make that shorter'});f.engine.emit('classify-utility',{turn,text:'make that shorter'});
+   assert.equal(f.calls.find(call=>call.command==='utility-route').args.handled,true);await f.invoke('native-end');
+  }else{assert.equal((await f.send('make that shorter')).word,true);await f.settled();}
+  const step=f.edits[0].args.plan.steps[0];assert.equal(step.type,'replace');assert.equal(step.scope,'range');assert.equal(step.expectedText,writtenAnswer.text);
+  assert.equal(f.calls.some(call=>call.command==='submit'),false);
+ }
+});
+
+test('a naturally requested new report is drafted before a separate new document is created',async()=>{
+ const f=fixture({planner:args=>{assert.equal(JSON.parse(args.context).creatingNewDocument,true);return {steps:[paragraph]};}});
+ assert.equal((await f.send('create a new Word document with a short report about clouds')).word,true);await f.settled();
+ assert.equal(f.edits[0].args.plan.steps[0].type,'new-document');assert.equal(f.edits[0].args.plan.steps[1].text,paragraph.text);
+ assert.equal(f.edits[0].args.target,null);
+});
+
+test('spoken bullet follow-ups are intercepted before native computer actions',async()=>{
+ const f=fixture({voiceText:'can you put it in bullet points',history:[{role:'assistant',text:'Updated Notes.docx using local Word commands.',wordEdit:writtenAnswer}]});
+ await f.invoke('native-begin');const turn=f.calls[0].args.turn;
+ f.engine.emit('transcript',{turn,text:'can you put it in bullet points'});
+ f.engine.emit('classify-utility',{turn,text:'can you put it in bullet points'});
+ assert.equal(f.calls.find(call=>call.command==='utility-route').args.handled,true);
+ await f.invoke('native-end');
+ assert.equal(f.edits[0].args.plan.steps[0].scope,'range');
+ assert.equal(f.calls.some(call=>['word-plan','submit'].includes(call.command)),false);
+});
+
+test('a stale or different Word answer is never overwritten and never falls back to Computer Use',async()=>{
+ for(const change of [{fingerprint:'edited'},{fullName:'Different.docx'},{window:'456'}]){
+  const f=fixture({history:[{role:'assistant',text:'Updated Word.',wordEdit:{...writtenAnswer,...change}}]});
+  assert.equal((await f.send('put it in bullet points')).word,true);await f.settled();
+  assert.equal(f.edits.length,0);assert.equal(f.calls.length,0);assert.match(f.messages.at(-1).text,/document changed/);
+ }
+});
+
+test('old Word promises ask for the answer selection locally instead of launching Computer Use',async()=>{
+ const f=fixture({history:[{role:'user',text:'help'},{role:'assistant',text:'I’ll type the difference below your question in Word.'}]});
+ assert.equal((await f.send('can you put it in bullet points')).word,true);await f.settled();
+ assert.equal(f.edits.length,0);assert.equal(f.calls.length,0);assert.match(f.messages.at(-1).text,/Select the answer text in Word/);
+ const word=new WordSession({controller:{}});
+ assert.equal(word.bulletFollowUp('put it in bullet points',[{role:'assistant',text:'Here is an explanation of gravity.'}]),null);
+ assert.equal(word.bulletFollowUp('put it in bullet points',[
+  {role:'assistant',text:'Updated Word.',wordEdit:writtenAnswer},{role:'user',text:'Explain gravity'},
+  {role:'assistant',text:'Gravity attracts objects.'}
+ ]),null,'An unrelated chat answer cannot reformat an older Word answer');
+});
 
 test('the reported Word follow-up copies the previous answer and its artwork without another AI request',async()=>{
   for(const text of ['put it in the word doc','Copy your previous answer and drawings into my Word document.',
@@ -189,7 +256,8 @@ test('unsupported Word operations explain the limit without dispatching a backgr
   await f.send('make an editable chart in this Word document','plugin:word');await f.settled();
   assert.equal(f.edits.length,0);
   assert.deepEqual(f.calls.map(call=>call.command),['word-plan']);
-  assert.match(f.messages.at(-1).text,/Editable charts.*Computer Use/);
+  assert.match(f.messages.at(-1).text,/Editable charts.*part of the document/);
+  assert.doesNotMatch(f.messages.at(-1).text,/Computer Use/);
 });
 
 test('Word drafting through an inline mention never becomes literal instruction text or a background job',async()=>{
@@ -221,8 +289,15 @@ test('generic writing and introductions work in Word without the AI connection',
 
 test('ordinary chat and requests about Word are kept out of document edits',()=>{
   const session=new WordSession({controller:{},engine:{}});
-  for(const text of ['Tell me about yourself','Tell me about Microsoft Word','Explain what is written in this Word doc','Copy that answer.','Write the answer.'])
+  for(const text of ['Tell me about yourself','Tell me about Microsoft Word','Copy that answer.','Write the answer.'])
     assert.equal(session.matches(text,'one','',null),false,text);
+});
+
+test('natural questions about the open Word document read its context without editing',async()=>{
+ const f=fixture({planner:()=>({answer:'The document compares two approaches.'}),paragraphs:[{number:1,text:'Compare the two approaches.'}]});
+ assert.equal((await f.send('Explain what is written in this Word doc')).word,true);await f.settled();
+ assert.equal(f.edits.length,0);assert.deepEqual(f.calls.map(call=>call.command),['word-plan']);
+ assert.match(f.messages.at(-1).text,/compares two approaches/);assert.deepEqual(f.messages.at(-1).wordContext,target);
 });
 
 const earlierWordAttempt=[

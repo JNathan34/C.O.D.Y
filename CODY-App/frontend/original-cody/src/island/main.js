@@ -61,6 +61,7 @@ const DEFAULTS = Object.freeze({
   weatherUnit: 'celsius', weatherCity: '',
   showMediaWidget: true,
   hideNotificationText: false,
+  chatAfterSend: 'stay-open',
   animationSpeed: 'normal', // slow | normal | fast | off
   revealStyle: 'liquid', // liquid | simple | none
   enableHotkey: true,
@@ -137,6 +138,7 @@ function validateSettings(patch, old = settings) {
   if (!['off','subtle','playful'].includes(next.idleReactions)) next.idleReactions = 'subtle';
   if (!['slow','normal','fast','off'].includes(next.animationSpeed)) next.animationSpeed = 'normal';
   if (!['liquid','simple','none'].includes(next.revealStyle)) next.revealStyle = 'liquid';
+  if (!['stay-open','minimise'].includes(next.chatAfterSend)) next.chatAfterSend = DEFAULTS.chatAfterSend;
   next.hotkeyMode = 'hold'; // previous toggle settings must never override push-to-talk
   next.quickMessagePhrase = next.quickMessagePhrase.trim().slice(0, 1000);
   next.activityHideDelay = Math.max(0, Math.min(10000, next.activityHideDelay));
@@ -470,6 +472,9 @@ function createIsland() {
     hasShadow:false,skipTaskbar:true,alwaysOnTop:true,autoHideMenuBar:true,show:false,
     webPreferences:{preload:path.join(__dirname,'preload.js'),contextIsolation:true,nodeIntegration:false,webgl:false,sandbox:true,backgroundThrottling:false,autoplayPolicy:'no-user-gesture-required'}
   });
+  // Exclude chat from desktop capture so the AI sees the app underneath,
+  // while the user can continue reading and typing in the visible chat.
+  islandWindow.setContentProtection(true);
   islandWindow.setAlwaysOnTop(true,'screen-saver');
   islandWindow.setVisibleOnAllWorkspaces(true,{visibleOnFullScreen:true});
   islandWindow.webContents.on('did-fail-load',(_event,code,reason,url)=>console.error('[C.O.D.Y.] Load error:',code,reason,url));

@@ -4,7 +4,8 @@ const {wordIntent,directPlan,requestedPaths,validatePlan,referenceLayout}=requir
 const {WORD_TARGET,parseWordCommand,parseWordInsertion}=require('./control/word-edit');
 const {isImageAttachment}=require('./attachments');
 const {commandText}=require('./command-text');
-const {revisionTarget}=require('./control/word-text-edits');
+const {revisionTarget,bulletRequest,bulletText}=require('./control/word-text-edits');
+const {naturalWordRequest}=require('./word-language');
 
 const DraftWithoutTopic=/^(?:put|add|insert) (?:some )?(?:pictures|photos|images) and (?:some )?(?:words|text) (?:in|into) (?:this|the|my) (?:Word )?document(?:[,.]?\s+(?:and )?make it look like a (?:proper|professional) document)?[.!]?$/i;
 const TargetPhrase='(?:in|into|inside|to|for)\\s+'+WORD_TARGET;
@@ -55,6 +56,7 @@ function simpleDraft(text,{explicitWord=false}={}){
 }
 
 class WordSession {
+  natural(text,messages,currentMessageId){return this.controller?naturalWordRequest(text,messages,currentMessageId):null;}
   constructor({controller,engine,canDraft=()=>true,readReferenceLayout=referenceLayout,prepareImages=async images=>images}){
     Object.assign(this,{controller,engine,canDraft,readReferenceLayout,prepareImages});
     this.pending=new Map();
@@ -92,6 +94,26 @@ class WordSession {
     if(!answer)return {reply:'Ask me a question first, then tell me to put the answer in Word.'};
     return {...requested,source:answer};
   }
+  bulletFollowUp(text,messages,currentMessageId,wordSelected=false){
+    if(!this.controller)return null;
+    const request=bulletRequest(text);
+    if(!request)return null;
+    if(!request.previous)return {target:request};
+    const history=Array.isArray(messages)?messages:[];
+    const current=currentMessageId?history.findIndex(message=>message.id===currentMessageId):-1;
+    const recent=history.slice(0,current<0?history.length:current).slice(-8);
+    const previous=recent.findLast(message=>message.role==='user'&&!bulletRequest(message.text));
+    const source=recent.findLast(message=>message.role==='assistant'&&message.wordEdit);
+    if(!wordSelected&&!wordIntent(text)&&previous&&!wordIntent(previous.text)&&
+       !/\b(?:answer|write|type|put)\b.*\bin (?:the |my |this )?Word\b/i.test(previous.text)&&
+       !/^(?:help|ok|okay|yes|do it|go ahead|thanks)[.!?]*$/i.test(previous.text)&&
+       (!source||recent.indexOf(previous)>recent.indexOf(source)))return null;
+    const wordContext=source||wordIntent(previous?.text||'')||recent.some(message=>
+      (message.role==='user'&&/\b(?:answer|write|type|put)\b.*\bin (?:the |my |this )?Word\b/i.test(message.text))||
+      (message.role==='assistant'&&/\bI(?:['’]ll| will| can) (?:type|write|replace|put)\b.*\bin Word\b/i.test(message.text)));
+    if(!wordSelected&&!wordContext&&!wordIntent(text))return null;
+    return {source:source?.wordEdit};
+  }
   followUp(text,messages,currentMessageId){
     if(!this.controller||!Array.isArray(messages))return null;
     const command=commandText(text,{imperativeOnly:true});
@@ -126,12 +148,45 @@ class WordSession {
     this.pending.set(chatId,{text,target,files,kind});
     return {reply:question,question:true};
   }
-  async run({chatId,text,files=[],signal,wordSelected=false,retry=null,transfer=null,onProgress=()=>{}}){
+  async run({chatId,text,files=[],signal,wordSelected=false,retry=null,transfer=null,bullets=null,natural=null,onProgress=()=>{}}){
     if(/^\s*(?:cancel|never mind|stop)\s*[.!]?$/i.test(text)){
       this.pending.delete(chatId);
       return {reply:'Word request cancelled.',cancelled:true};
     }
     if(signal?.aborted)return {cancelled:true,reply:'Word request cancelled.'};
+    if(natural?.reply)return {reply:natural.reply};
+    if(bullets){
+      const snapshot=await this.controller.readWord();
+      let target=bullets.target,original;
+      if(!target&&bullets.source){
+        const source=bullets.source;
+        if(source.fullName!==snapshot.target.fullName||source.window!==snapshot.target.window||source.fingerprint!==snapshot.target.fingerprint)
+          return {reply:'The Word document changed since I wrote that answer. Select the answer in Word, then ask me to put the selected text in bullet points.'};
+        target={scope:'range',start:source.start,end:source.end,expectedText:source.text};original=source.text;
+      }
+      target??={scope:'selection'};
+      if(target.scope==='selection'){
+        if(snapshot.target.start===snapshot.target.end)return {reply:'Select the answer text in Word, then ask me to put the selected text in bullet points. I can do this with direct Word commands.'};
+        if(snapshot.context.selectionTruncated)throw Error('Select a shorter answer to put in bullet points.');
+        original=snapshot.context.selectedText;
+      }else if(target.scope==='paragraph'){
+        const first=target.paragraph??snapshot.context.currentParagraph,parts=[];
+        if(!Number.isInteger(first))throw Error('Select the answer paragraphs in Word first.');
+        for(let number=first;number<=(target.through??first);number++){
+          const paragraph=snapshot.context.paragraphs.find(item=>item.number===number);
+          if(!paragraph||paragraph.truncated)throw Error('Select a shorter answer to put in bullet points.');
+          parts.push(paragraph.text);
+        }
+        original=parts.join('\r');
+      }
+      const plan=validatePlan({steps:[{type:'replace',...target,text:bulletText(original),list:'bullet'}]});
+      if(signal?.aborted)return {cancelled:true,reply:'Word request cancelled.'};
+      onProgress('Replacing the answer with bullet points in Word…');
+      const result=await this.controller.execute('word.document',{plan,target:snapshot.target,images:[],paths:[],allowSave:false},{origin:'chat',signal,humanTask:text});
+      if(result.cancelled)return {cancelled:true,reply:'Word edits cancelled.'};
+      this.pending.delete(chatId);
+      return {reply:`Replaced the answer with bullet points in ${result.result.document} using direct Word commands.`,result:result.result};
+    }
     if(retry?.reply)return {reply:retry.reply};
     if(transfer){
       if(transfer.reply)return {reply:transfer.reply};
@@ -168,17 +223,34 @@ class WordSession {
       this.pending.delete(chatId);
       return {reply:result.result.message,result:result.result};
     }
-    const direct=directPlan(text,files);
+    const direct=natural?.plan||directPlan(text,files);
+    const creating=direct?.steps[0].type==='new-document'||/\b(?:create|make|start|open|write|draft)\b.*\b(?:new|blank)(?: Word)? document\b/i.test(text);
     const pending=this.pending.get(chatId);
     const newRequest=wordIntent(text)||simpleDraft(text,{explicitWord:true});
-    const previous=direct||pending?.kind==='topic'&&newRequest?null:pending;
-    const snapshot=direct?.steps[0].type==='open'?null:await this.controller.readWord();
+    const previous=direct||creating||pending?.kind==='topic'&&newRequest?null:pending;
+    const snapshot=creating&&!direct?{target:null,context:{document:'New document',paragraphs:[],paragraphCount:0,selectedText:'',pictureCount:0,inlinePictureCount:0,creatingNewDocument:true}}:
+      ['open','new-document'].includes(direct?.steps[0].type)?null:await this.controller.readWord();
+    let focus;
+    if(natural){
+      if(natural.context.fullName!==snapshot.target.fullName||natural.context.window!==snapshot.target.window)
+        return {reply:'Choose the Word document we were editing, or tell me the change you want in the current document.'};
+      if(['focus','revision'].includes(natural.kind)){
+        if(snapshot.target.start!==snapshot.target.end){
+          if(snapshot.context.selectionTruncated)throw Error('Select a shorter section for this change.');
+          focus={scope:'selection'};
+        }else if(natural.source){
+          const source=natural.source;
+          if(source.fingerprint!==snapshot.target.fingerprint)return {reply:'The answer changed since my last edit. Select the text you mean in Word, then ask again.'};
+          focus={scope:'range',start:source.start,end:source.end,expectedText:source.text};
+        }else return {reply:'Select the text you mean in Word, then ask for the change. I can apply it directly.'};
+      }
+    }
     if(retry?.requireEmpty&&(snapshot.context.truncated||!Array.isArray(snapshot.context.paragraphs)||
        snapshot.context.paragraphs.some(paragraph=>paragraph.text.trim())||snapshot.context.pictureCount||snapshot.context.inlinePictureCount))
       return {reply:'The Word document already has content. Check the earlier attempt, then resend what you want added.'};
     if(/^(?:read|show)(?: me)? (?:(?:the|my|this|current) )?(?:Word )?(?:document|selected text)[.!]?$/i.test(text)){
       const reply=/selected text/i.test(text)?snapshot.context.selectedText:snapshot.context.paragraphs.map(paragraph=>paragraph.text).join('');
-      return {reply:reply||'The selected document text is empty.'};
+      return {reply:reply||'The selected document text is empty.',context:snapshot.target};
     }
     if(previous&&snapshot&&
       (previous.target.window!==snapshot.target.window||previous.target.fullName!==snapshot.target.fullName||
@@ -188,7 +260,7 @@ class WordSession {
       throw Error('The Word document changed since the previous request. Send the complete request for the intended document.');
     }
     const request=previous?previous.text+'\nFollow-up from the user\n'+text:text;
-    const revision=revisionTarget(request);
+    const revision=natural?.kind==='revision'?focus:revisionTarget(request);
     if(!direct&&revision?.scope==='selection'){
       if(snapshot.target.start===snapshot.target.end)return {reply:'Select the text you want rewritten in Word, then ask again.'};
       if(snapshot.context.selectionTruncated)throw Error('Select a shorter section to rewrite; the selected text exceeds the document context limit.');
@@ -220,7 +292,7 @@ class WordSession {
     if(!plan&&draftKind==='introduction')plan={steps:[{type:'paragraph',text:Introduction,style:'normal'}]};
     if(!plan){
       if(!this.canDraft())throw Error('Choose C.O.D.Y.’s built-in AI connection to draft Word content.');
-      const context={...snapshot.context,...(revision?{revisionTarget:revision}:{})};
+      const context={...snapshot.context,...(revision?{revisionTarget:revision}:{}),...(natural?{followUp:{request:natural.request,focusTarget:focus||null}}:{})};
       const references=attachments.filter(file=>/\.(?:docx?|rtf|odt|pdf|txt|md)$/i.test(file));
       if(!previous&&!references.length&&DraftWithoutTopic.test(text.trim())&&context.paragraphs?.every(paragraph=>!paragraph.text.trim())&&
         !context.pictureCount&&!context.inlinePictureCount){
@@ -254,30 +326,42 @@ class WordSession {
       }
       if(typeof generated.answer==='string'&&!generated.steps){
         this.pending.delete(chatId);
-        return {reply:generated.answer.slice(0,16000)};
+        return {reply:generated.answer.slice(0,16000),context:snapshot.target};
       }
       if(typeof generated.unsupported==='string'&&!generated.steps){
         this.pending.delete(chatId);
-        return {reply:'The direct Word editor could not apply this request. '+generated.unsupported.trim().slice(0,600)+' You can ask me to use Computer Use for this separately.'};
+        return {reply:'The direct Word editor could not apply this request. '+generated.unsupported.trim().slice(0,600)+' Tell me which text or part of the document you want changed.',context:snapshot.target};
       }
       plan=generated;
       if(revision&&Array.isArray(plan.steps)){
-        if(plan.steps.length!==1||!['replace','paragraph'].includes(plan.steps[0].type))
+        const writes=plan.steps.filter(step=>['save','save-as','export-pdf'].includes(step.type));
+        const edits=plan.steps.filter(step=>!writes.includes(step));
+        if(edits.length!==1||!['replace','paragraph'].includes(edits[0].type))
           throw Error('The Word rewrite did not target a single existing section. Nothing was changed; try a more specific rewrite request.');
-        const step=plan.steps[0];
+        const step=edits[0];
         if(typeof step.text!=='string'||!step.text.trim())
           throw Error('The rewrite returned no revised text. Your Word document was left unchanged.');
-        if(step.paragraph!==undefined&&step.paragraph!==revision.paragraph||
+        if(!natural&&(step.paragraph!==undefined&&step.paragraph!==revision.paragraph||
            step.through!==undefined&&step.through!==revision.through||
-           step.scope!==undefined&&step.scope!==revision.scope)
+           step.scope!==undefined&&step.scope!==revision.scope))
           throw Error('The rewrite targeted different text. Your Word document was left unchanged.');
         // A prose-only response must revise the requested range, never append a
         // new paragraph or reset the existing paragraph style to Normal.
-        plan={...plan,steps:[{...(step.type==='replace'?step:{text:step.text}),type:'replace',...revision}]};
+        plan={...plan,steps:[{...(step.type==='replace'?step:{text:step.text}),type:'replace',...revision},...writes]};
       }
       note=typeof generated.note==='string'?generated.note.slice(0,1000):'';
     }
     const paths=requestedPaths(request,attachments);
+    if(creating&&plan.steps[0]?.type!=='new-document')plan={...plan,steps:[{type:'new-document'},...plan.steps]};
+    if(!creating&&plan.steps.some(step=>step.type==='new-document'))throw Error('Ask for a new Word document before creating one.');
+    if(focus&&natural?.kind==='focus'){
+      const writes=plan.steps.filter(step=>['save','save-as','export-pdf'].includes(step.type));
+      const steps=plan.steps.filter(step=>step.type!=='select'&&!writes.includes(step));
+      if(!steps.length||steps.some(step=>!(natural.deleting?['delete']:['format','replace','table','comment','footnote','endnote']).includes(step.type)))
+        throw Error('That plan would change more than the text you referred to. Select the intended text and describe the change.');
+      plan={steps:[...steps.map(step=>{const {paragraph,through,start,end,expectedText,...rest}=step;return {...rest,...focus,...(step.type==='table'?{replaceSource:true}:{})};}),...writes]};
+    }
+    if(/\b(?:and|then) save(?: it| that| this| the document)?[.!?]*$/i.test(request)&&!plan.steps.some(step=>['save','save-as','export-pdf'].includes(step.type)))plan.steps.push({type:'save'});
     const allowSave=/\b(?:save|export)\b/i.test(request);
     // Validate model output before asking the controller to apply its own checks.
     validatePlan(plan,{images,paths,allowSave});

@@ -60,7 +60,7 @@
     funReactions:true,sunglassesEnabled:true,pretendSleepEnabled:true,wifiReactions:true,showMediaWidget:true,weatherUnit:'celsius',weatherCity:'',
     startListeningOnHotkey:true,hotkeyMode:'hold',activityHideDelay:1600,
     quickMessageEnabled:true,quickMessagePhrase:'done',
-    fontScale:100,guiScale:100,hideNotificationText:false,
+    fontScale:100,guiScale:100,hideNotificationText:false,chatAfterSend:'stay-open',
     enableHotkey:true,wakeWordEnabled:false,wakeHeyCody:true,wakeOkayCody:true,wakeCody:true,mascotLook:'blue',accentColor:window.CODYLooks.blue.color,cursorColor:'accent',cursorSize:100,hideFloatingCursor:false,screenHighlight:true,shakeToDetach:true,voiceId:'',voiceRate:1,voicePitch:1,voiceVolume:1,micDeviceId:'',micSensitivity:1,visibility:'always'
   };
   let settings = {...DEFAULTS};
@@ -542,6 +542,9 @@
     if(!panelOpen){stopMicTest();try{speechSynthesis.cancel();}catch{}}
   }
   function togglePanel(value=!panelOpen){setPanelOpen(value);}
+  function messageSent(){
+    if(settings.chatAfterSend==='minimise'&&panelOpen&&activeView==='chat')togglePanel(false);
+  }
   async function sendPrompt(){
     const draft=window.CODYInlineComposer?.snapshot();
     const raw=input.value;
@@ -982,7 +985,7 @@
   window.CODYIsland={
     setState,setAudioLevel,connectSpeakingAudio,stopMicTest,setSettingsTab,openSettings,updateInput,wakeUp,setMediaPlaying,resetExpression:()=>setExpression('normal',0,true),
     startListening:()=>void startMicrophone(),stopListening:()=>stopMicrophone(),
-    togglePanel,getState:()=>state,onPrompt:null,onNewChat:null,backendConnected:false,
+    togglePanel,messageSent,getState:()=>state,onPrompt:null,onNewChat:null,backendConnected:false,
     appendMessage,renderMessage:window.CODYChatFormat.render,newConversation,setActiveView,
     applySettings,showIsland,applyCursor,renderTaskStatus,renderTaskAppearance,
     playExpression:(name,duration)=>setExpression(name,duration),

@@ -82,6 +82,17 @@ test('Word fingerprints ignore fresh floating drawing IDs while detecting placem
   assert.notEqual(hashes[1],hashes[2]);assert.notEqual(hashes[1],hashes[3]);
 });
 
+test('comment export IDs are stable without hiding edited text or changed thread references',{
+  skip:process.platform!=='win32'
+},async()=>{
+  const source=fs.readFileSync(path.join(__dirname,'../windows/word-document.ps1'),'utf8');
+  const fingerprint=source.slice(source.indexOf('function Fingerprint('),source.indexOf('function CheckedDocument'));
+  const xml=(a,b,text='Comment',parent=a)=>`<w:document><w14:docId w14:val="${a}"/><w:p w14:paraId="${a}" w14:textId="${a}"><w:t>Answer</w:t></w:p><w:p w14:paraId="${b}"><w:t>${text}</w:t></w:p><w15:commentEx w15:paraId="${b}" w15:paraIdParent="${parent}" w15:done="0"/></w:document>`;
+  const cases=[xml('AAAA','BBBB'),xml('CCCC','DDDD'),xml('CCCC','DDDD','Edited comment'),xml('CCCC','DDDD','Comment','DDDD')];
+  const hashes=JSON.parse(await runPowerShell(fingerprint+'\n@('+cases.map(value=>`(Fingerprint ([pscustomobject]@{Content=[pscustomobject]@{WordOpenXML=${psQuote(value)}}}))`).join(',')+')|ConvertTo-Json -Compress'));
+  assert.equal(hashes[0],hashes[1]);assert.notEqual(hashes[1],hashes[2]);assert.notEqual(hashes[1],hashes[3]);
+});
+
 test('packaged Word module runs its extracted helper through real PowerShell',{
   skip:process.platform!=='win32',timeout:45000
 },async()=>{

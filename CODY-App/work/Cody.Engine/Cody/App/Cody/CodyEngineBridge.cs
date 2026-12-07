@@ -386,7 +386,7 @@ public static class CodyEngineBridge
                     case "approval-decision":
                         Consent.Decide(Text("approvalId"),Text("decision"));return new { answered=true };
                     case "status":
-                        return new { engineDirectory=AppContext.BaseDirectory,processId=Environment.ProcessId,dataDirectory=AppPaths.Root,stateDirectory=CodyPaths.StateRoot,recognitionLanguage = RecognitionLanguage, automaticUpdatesEnabled = AutomaticUpdatesEnabled, signedIn = host.Services.Auth.IsSignedIn, state = cachedSpeaking ? "Responding" : session.State.ToString(), cachedPlaybacks, customSpeech, voice = host.Real.Core.Settings.Read(s => s.VoiceIdentifier), speed = host.Real.Core.Settings.Read(s => s.SpeechSpeed), voiceReplies = host.Services.Settings.LibraryModeEnabled, audioPlaybackStarts = session.AudioPlaybackBeganCount };
+                        return new { engineDirectory=AppContext.BaseDirectory,processId=Environment.ProcessId,appUserModelId=CodyProcessIdentity.Current(),dataDirectory=AppPaths.Root,stateDirectory=CodyPaths.StateRoot,recognitionLanguage = RecognitionLanguage, automaticUpdatesEnabled = AutomaticUpdatesEnabled, signedIn = host.Services.Auth.IsSignedIn, state = cachedSpeaking ? "Responding" : session.State.ToString(), cachedPlaybacks, customSpeech, voice = host.Real.Core.Settings.Read(s => s.VoiceIdentifier), speed = host.Real.Core.Settings.Read(s => s.SpeechSpeed), voiceReplies = host.Services.Settings.LibraryModeEnabled, audioPlaybackStarts = session.AudioPlaybackBeganCount };
                     case "speech-subtitles-configure":
                         bool enableSubtitles = request.GetProperty("enabled").GetBoolean();
                         if (enableSubtitles != speechSubtitlesEnabled)

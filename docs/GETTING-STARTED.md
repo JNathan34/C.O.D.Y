@@ -53,6 +53,16 @@ Weather refreshes every five minutes while pinned and retries failed lookups aft
 
 Use **“hide clock”**, **“hide weather”**, **“hide clock and weather”** or **“clear the island”** to remove pins. Ordinary questions such as “what’s the time?” and “what’s the weather?” still show temporary answers. These additions are included in 0.15.6.
 
+## Direct Word editing in the development copy
+
+C.O.D.Y. uses Word's document commands for supported edits, without a Computer Use takeover. Start with an explicit request such as “write an explanation in Word” or “answer the questions in this Word document”. Typed and spoken requests use the same route. Drafting and rewording use the connected AI for text; the validated edits are applied locally in Word.
+
+After a successful Word edit, you can refer to its text naturally: “make that shorter”, “make it sound more human”, “put it in a table”, “make it bold”, “remove that”, or “make it clearer then save it”. C.O.D.Y. remembers the document and answer range. Selecting different text gives it a new target. If the document changed or the reference is unclear, it asks which text you mean.
+
+The direct editor supports new documents and drafted reports; text insertion, replacement and deletion; headings, fonts, colours, highlighting, lists and paragraph spacing; tables with editable cells, rows and columns; page layout and margins; headers, footers and page numbers; comments, footnotes and endnotes; hyperlinks; heading-based contents pages; Track Changes on/off; literal find and replace; pictures; and explicit save, Save As and PDF export requests. “Undo that” can undo the last verified C.O.D.Y. edit when Word's undo record is available. Existing permissions and overwrite approval still apply.
+
+Examples include “create a new Word document with a short report about solar energy”, “add a comparison table”, “put page numbers at the bottom”, and “add a footnote explaining this term”. Complex charts, merged-table restructuring and accepting or rejecting tracked revisions are outside this editor. Long documents may need a shorter selected section. These additions are in the development source; an installed release needs a new packaged build.
+
 ## Browser connection
 
 Use the browser setup card in the app to connect its extension. Browser actions require a working extension/native-host connection. If a browser is not connected, reconnect it in the app before retrying.

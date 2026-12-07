@@ -258,7 +258,9 @@
               </div>
               <p class="setting-help">Keep this file to restore your preferences on another PC. Chats, account connections, permissions and device selections stay local.</p>
               <p class="setting-help" id="settings-backup-status" role="status" hidden></p>
-              <h3 class="group-title">CONVERSATIONS</h3><div class="settings-group"><div class="setting-row"><span><strong>Conversation history</strong><small>Browse previous chats and continue a conversation.</small></span><button id="core-history" class="light-action" type="button">Open history</button></div></div><h3 class="group-title">ABOUT</h3>
+              <h3 class="group-title">CONVERSATIONS</h3><div class="settings-group">
+                <label class="setting-row"><span><strong>After sending a message</strong><small>Keep reading the chat or minimise it to the island while C.O.D.Y. works.</small></span><select data-pref="chatAfterSend" aria-label="After sending a message"><option value="stay-open">Keep chat open</option><option value="minimise">Minimise chat</option></select></label>
+                <div class="setting-row"><span><strong>Conversation history</strong><small>Browse previous chats and continue a conversation.</small></span><button id="core-history" class="light-action" type="button">Open history</button></div></div><h3 class="group-title">ABOUT</h3>
               <div class="settings-group"><div class="setting-row"><span><strong>C.O.D.Y. Dynamic Island</strong><small>Dynamic Island 1.8.0 · Integrated Windows assistant</small></span><span class="subtle-value">Up to date locally</span></div></div>
               <p class="setting-help">Your preferences are saved automatically.</p>
             </div>

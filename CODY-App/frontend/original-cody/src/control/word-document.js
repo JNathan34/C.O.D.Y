@@ -7,16 +7,30 @@ const {parseTextEdit,revisionTarget,validateTextTarget}=require('./word-text-edi
 
 const STYLES=new Set(['normal','title','heading1','heading2','label']);
 const ALIGNMENTS=new Set(['left','center','right','justify']);
-const SCOPES=new Set(['cursor','selection','paragraph','document','append']);
+const SCOPES=new Set(['cursor','selection','paragraph','document','append','range']);
+const bounded=(value,min,max,label)=>{if(!Number.isFinite(value)||value<min||value>max)throw Error('Invalid Word '+label+'.');return value;};
+const index=(value,max=120)=>{if(!Number.isInteger(value))throw Error('Choose a whole Word index.');return bounded(value,1,max,'index');};
+const textValue=(value,max=25000)=>{if(typeof value!=='string'||value.length>max||/[\u0000\u0001\u0007]/.test(value))throw Error('Invalid Word text.');return value;};
+function scopeTarget(step,fallback='cursor'){
+  const scope=step.scope??fallback;
+  if(!SCOPES.has(scope))throw Error('Choose the Word text to edit.');
+  const result={scope};
+  if(scope==='range')return {...result,...validateTextTarget({...step,scope})};
+  if(step.paragraph!==undefined)result.paragraph=index(step.paragraph);
+  if(step.through!==undefined){result.through=index(step.through);if(!result.paragraph||result.through<result.paragraph)throw Error('Choose an ordered paragraph range.');}
+  return result;
+}
 // PowerShell cannot read Electron's virtual ASAR filesystem.
 const SCRIPT=path.join(__dirname,'../../windows/word-document.ps1').replace('app.asar'+path.sep,'app.asar.unpacked'+path.sep);
 
 function wordIntent(text,selected=false,pending=false){
   if(selected||pending)return true;
   if(parseTextEdit(text)||revisionTarget(text))return true;
+  if(/\b(?:this|my|the current|the open) (?:Word )?doc(?:ument)?\b/i.test(text)&&
+     !/^(?:what can|how (?:do|can|does|would)|explain how|tell me how)\b/i.test(text))return true;
   if(/\b(?:picture|photo|image)\b.*\b(?:wrap|top right|right side)\b|\b(?:move|put)\b.*\b(?:new|next) page\b|\bformat\b.*\b(?:explanations|paragraphs|labels|spacing)\b/i.test(text))return true;
   return /\b(?:Word (?:doc(?:ument)?|file|window|app)|(?:in|into|using|with|Microsoft) Word|(?:edit|format|save|open) Word|(?:this|my|the|current|open) doc(?:ument)?)\b/i.test(text)&&
-    /\b(?:make|create|write|type|draft|compose|introduce|revise|rewrite|rephrase|reword|shorten|expand|simplify|delete|remove|erase|clear|replace|edit|format|read|show|summarise|summarize|put|insert|add|append|layout|lay out|picture|photo|wrap|export|save|open)\b/i.test(text);
+    /\b(?:make|create|write|type|draft|compose|introduce|revise|rewrite|rephrase|reword|shorten|expand|simplify|delete|remove|erase|clear|replace|edit|format|read|show|summarise|summarize|answer|fill|finish|complete|correct|fix|check|improve|organise|organize|put|insert|add|append|layout|lay out|picture|photo|wrap|export|save|open|undo|change|set|turn|switch|number|update)\b/i.test(text);
 }
 
 function formatting(step){
@@ -29,18 +43,22 @@ function formatting(step){
     if(!ALIGNMENTS.has(step.align))throw Error('Unsupported Word alignment.');
     result.align=step.align;
   }
-  for(const key of ['bold','italic','underline']){
+  for(const key of ['bold','italic','underline','strike','superscript','subscript','keepWithNext','pageBreakBefore']){
     if(step[key]!==undefined){
       if(typeof step[key]!=='boolean')throw Error('Invalid Word text formatting.');
       result[key]=step[key];
     }
   }
-  for(const [key,min,max] of [['fontSize',6,72],['spaceBefore',0,72],['spaceAfter',0,72],['lineSpacing',1,2]]){
+  for(const [key,min,max] of [['fontSize',6,72],['spaceBefore',0,72],['spaceAfter',0,72],['lineSpacing',1,3],['leftIndent',0,144],['rightIndent',0,144],['firstLineIndent',-72,72]]){
     if(step[key]!==undefined){
       if(!Number.isFinite(step[key])||step[key]<min||step[key]>max)throw Error('Invalid Word spacing or font size.');
       result[key]=step[key];
     }
   }
+  if(step.fontName!==undefined){if(!/^[\p{L}\p{N} ._-]{1,80}$/u.test(step.fontName))throw Error('Invalid Word font name.');result.fontName=step.fontName;}
+  if(step.color!==undefined){if(!/^#[\da-f]{6}$/i.test(step.color))throw Error('Use a six-digit Word text colour.');result.color=step.color;}
+  if(step.highlight!==undefined){if(!['none','yellow','green','cyan','pink','blue','red','grey'].includes(step.highlight))throw Error('Unsupported Word highlight.');result.highlight=step.highlight;}
+  if(step.superscript&&step.subscript)throw Error('Choose superscript or subscript.');
   if(step.list!==undefined){
     if(!['none','bullet','number'].includes(step.list))throw Error('Unsupported Word list.');
     result.list=step.list;
@@ -71,11 +89,7 @@ function validatePlan(plan,{images=[],paths=[],allowSave=false}={}){
         break;
       case 'format':case 'select':
         if(!SCOPES.has(step.scope))throw Error('Choose the Word text to format.');
-        output.scope=step.scope;
-        if(step.paragraph!==undefined){
-          if(!Number.isInteger(step.paragraph)||step.paragraph<1||step.paragraph>120)throw Error('Invalid paragraph number.');
-          output.paragraph=step.paragraph;
-        }
+        Object.assign(output,scopeTarget(step));
         if(step.type==='format')Object.assign(output,formatting(step));
         break;
       case 'picture':case 'picture-format':
@@ -102,7 +116,57 @@ function validatePlan(plan,{images=[],paths=[],allowSave=false}={}){
           }
         }
         break;
-      case 'page-break':case 'save':break;
+      case 'table':{
+        if(!Array.isArray(step.data)||!step.data.length||step.data.length>50||!Array.isArray(step.data[0])||!step.data[0].length||step.data[0].length>12)throw Error('Use a table of up to 50 rows and 12 columns.');
+        const columns=step.data[0].length;
+        output.data=step.data.map(row=>{if(!Array.isArray(row)||row.length!==columns)throw Error('Each table row needs the same number of cells.');return row.map(cell=>{const value=textValue(cell,2000);characters+=value.length;return value;});});
+        Object.assign(output,scopeTarget(step));
+        if(step.replaceSource!==undefined){if(typeof step.replaceSource!=='boolean'||step.replaceSource&&!['selection','paragraph','range'].includes(output.scope))throw Error('Choose the exact text to convert to a table.');output.replaceSource=step.replaceSource;}
+        if(step.header!==undefined){if(typeof step.header!=='boolean')throw Error('Invalid table heading.');output.header=step.header;}
+        break;
+      }
+      case 'table-cell':
+        output.table=index(step.table,50);output.row=index(step.row,500);output.column=index(step.column,50);output.text=textValue(step.text,2000);characters+=output.text.length;break;
+      case 'table-row':
+        output.table=index(step.table,50);output.row=index(step.row,500);
+        if(!['before','after','delete'].includes(step.action))throw Error('Choose where to add or remove a table row.');output.action=step.action;
+        if(step.cells!==undefined){if(step.action==='delete'||!Array.isArray(step.cells)||step.cells.length>50)throw Error('Invalid table row cells.');output.cells=step.cells.map(cell=>{const value=textValue(cell,2000);characters+=value.length;return value;});}break;
+      case 'table-column':
+        output.table=index(step.table,50);output.column=index(step.column,50);
+        if(!['before','after','delete'].includes(step.action))throw Error('Choose where to add or remove a table column.');output.action=step.action;
+        if(step.cells!==undefined){if(step.action==='delete'||!Array.isArray(step.cells)||step.cells.length>500)throw Error('Invalid table column cells.');output.cells=step.cells.map(cell=>{const value=textValue(cell,2000);characters+=value.length;return value;});}break;
+      case 'table-delete':output.table=index(step.table,50);break;
+      case 'table-format':
+        output.table=index(step.table,50);
+        for(const key of ['header','borders'])if(step[key]!==undefined){if(typeof step[key]!=='boolean')throw Error('Invalid table formatting.');output[key]=step[key];}
+        if(step.autoFit!==undefined){if(!['contents','window','fixed'].includes(step.autoFit))throw Error('Invalid table width.');output.autoFit=step.autoFit;}break;
+      case 'header':case 'footer':
+        output.text=textValue(step.text,4000);characters+=output.text.length;
+        if(step.section!==undefined)output.section=index(step.section,50);
+        Object.assign(output,formatting(step));break;
+      case 'page-numbers':
+        output.location=step.location??'footer';output.align=step.align??'right';
+        if(!['header','footer'].includes(output.location)||!['left','center','right'].includes(output.align))throw Error('Invalid page number position.');
+        if(step.start!==undefined)output.start=index(step.start,9999);break;
+      case 'comment':case 'footnote':case 'endnote':
+        output.text=textValue(step.text,4000);if(!output.text.trim())throw Error('Enter the note text.');characters+=output.text.length;
+        Object.assign(output,scopeTarget(step,step.type==='comment'?'selection':'cursor'));break;
+      case 'page-layout':
+        if(step.orientation!==undefined){if(!['portrait','landscape'].includes(step.orientation))throw Error('Invalid page orientation.');output.orientation=step.orientation;}
+        if(step.paper!==undefined){if(!['a4','letter','legal'].includes(step.paper))throw Error('Invalid paper size.');output.paper=step.paper;}
+        if(step.columns!==undefined)output.columns=index(step.columns,3);
+        for(const key of ['topMargin','bottomMargin','leftMargin','rightMargin'])if(step[key]!==undefined)output[key]=bounded(step[key],18,144,'margin');break;
+      case 'track-changes':if(typeof step.enabled!=='boolean')throw Error('Choose whether to track changes.');output.enabled=step.enabled;break;
+      case 'find-replace':
+        output.find=textValue(step.find,1000);output.replace=textValue(step.replace,2000);if(!output.find.trim())throw Error('Enter the text to find.');
+        output.scope=step.scope??'selection';if(!['selection','document'].includes(output.scope))throw Error('Choose a selection or the document for find and replace.');
+        for(const key of ['all','matchCase','wholeWord']){if(step[key]!==undefined&&typeof step[key]!=='boolean')throw Error('Invalid find and replace option.');output[key]=step[key]??false;}break;
+      case 'hyperlink':
+        output.text=textValue(step.text,2000);if(!output.text.trim()||typeof step.address!=='string'||step.address.length>2000||! /^(?:https?:\/\/|mailto:)[^\s]+$/i.test(step.address))throw Error('Choose a web or email link.');output.address=step.address;break;
+      case 'table-of-contents':output.from=index(step.from??1,9);output.to=index(step.to??3,9);if(output.to<output.from)throw Error('Choose ordered heading levels.');break;
+      case 'undo':
+        for(const key of ['expectedFingerprint','undoFingerprint']){if(typeof step[key]!=='string'||!step[key])throw Error('Only the last verified C.O.D.Y. edit can be undone.');output[key]=step[key];}break;
+      case 'new-document':case 'update-fields':case 'page-break':case 'save':break;
       case 'open':case 'save-as':case 'export-pdf':
         if(typeof step.path!=='string'||!paths.includes(step.path))throw Error('Specify the file path for this document operation.');
         output.path=path.resolve(step.path);
@@ -116,7 +180,8 @@ function validatePlan(plan,{images=[],paths=[],allowSave=false}={}){
     return output;
   });
   if(characters>25000)throw Error('Edit up to 25,000 characters in one Word request.');
-  if(steps.some((step,i)=>step.type==='open'&&(i!==0||steps.length!==1)))throw Error('Open the document first, then request its edits.');
+  if(steps.some((step,i)=>['open','undo'].includes(step.type)&&(i!==0||steps.length!==1)))throw Error('Open or undo the document first, then request its edits.');
+  if(steps.some((step,i)=>step.type==='new-document'&&i!==0))throw Error('Create a new document before adding its contents.');
   // File writes come last so a failed layout can be undone before it is saved.
   const firstWrite=steps.findIndex(step=>['save','save-as','export-pdf'].includes(step.type));
   if(firstWrite>=0&&steps.slice(firstWrite).some(step=>!['save','save-as','export-pdf'].includes(step.type)))
@@ -135,6 +200,15 @@ function directPlan(text,files=[]){
   text=text.trim().replace(/^(?:(?:hey\s+)?cody[,\s]+|(?:can|could|would) you\s+|please\s+)+/i,'');
   const selection=/\b(?:selected|selection)\b/i.test(text)?'selection':'paragraph';
   let match;
+  if(/^(?:create|make|open|start)(?: me)? (?:a )?(?:new|blank)(?: Word)? document[.!]?$/i.test(text))return {steps:[{type:'new-document'}]};
+  if(/^(?:turn|switch) (on|off) (?:track changes|change tracking)(?: in Word)?[.!]?$/i.test(text))return {steps:[{type:'track-changes',enabled:/\bon\b/i.test(text)}]};
+  if(/^(?:add|insert) page numbers(?: in Word)?[.!]?$/i.test(text))return {steps:[{type:'page-numbers',location:'footer',align:'right'}]};
+  if((match=/^(?:make|set|change|switch) (?:this |the |my )?(?:page|document)(?: orientation)?(?: to)? (landscape|portrait)[.!]?$/i.exec(text)))return {steps:[{type:'page-layout',orientation:match[1].toLowerCase()}]};
+  if((match=/^(?:add|insert|set|change)(?: the)? (header|footer)(?: to)? ["“]([^"”]+)["”][.!]?$/i.exec(text)))return validatePlan({steps:[{type:match[1].toLowerCase(),text:match[2]}]});
+  if((match=/^(?:add|insert|create)(?: a)? (\d+) (?:by|x|×) (\d+) table[.!]?$/i.exec(text))){
+    const rows=index(Number(match[1]),50),columns=index(Number(match[2]),12);
+    return {steps:[{type:'table',scope:'cursor',data:Array.from({length:rows},()=>Array(columns).fill(''))}]};
+  }
   if((match=/^select paragraph (\d+)\s*[.!]?$/i.exec(text)))
     return {steps:[{type:'select',scope:'paragraph',paragraph:Number(match[1])}]};
   if(/^underline (?:this|the|selected|current) (?:text|selection|paragraph)[.!]?$/i.test(text))

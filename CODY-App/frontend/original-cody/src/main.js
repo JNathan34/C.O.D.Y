@@ -99,6 +99,7 @@ const integrationProfile=process.env.CODY_PROFILE_DIR?path.resolve(process.env.C
 require('node:fs').mkdirSync(integrationProfile,{recursive:true});
 app.setPath('userData',integrationProfile);
 app.setName(branding.name);
+if(process.platform==='win32')app.setAppUserModelId(branding.appId);
 let stopPushToTalk=()=>{};
 // Let Chromium synchronize accelerated rendering with the display.
 // Windows ARM64 GPU drivers can stall or crash on transparent window expansion.
@@ -290,7 +291,7 @@ async function deliverNativeLinks(){if(!nativeLinksReady)return;while(pendingNat
 app.on('open-url',(event,url)=>{event.preventDefault();const link=nativeLink(url);if(link){pendingNativeLinks.push(link);void deliverNativeLinks();}});
 if(!singleInstance)app.quit();
 else app.whenReady().then(async()=>{
-  nativeTheme.themeSource='dark';app.setAppUserModelId(branding.appId);
+  nativeTheme.themeSource='dark';
   // Retired integrations kept their own browser session and temporary uploads.
   for(const directory of ['Partitions/cody-chatgpt-web','codex-home','vision-uploads']){
     const retired=path.resolve(integrationProfile,directory);
@@ -530,6 +531,7 @@ else app.whenReady().then(async()=>{
   if(process.argv.includes("--verify-hide-monitor"))void require("../../../tools/verify-hide-monitor.cjs")({win,store,monitors,engine:nativeEngine});
   if(process.argv.includes("--verify-monitor-groups"))void require("../../../tools/verify-monitor-groups.cjs")({win,island,store,monitors});
   if(process.argv.includes("--verify-chat-layout"))void require("../../../tools/verify-chat-layout.cjs")({win,island});
+  if(process.argv.includes("--verify-chat-capture"))void require("../../../tools/verify-chat-capture.cjs")({win,island,capture:screenCapture,store});
   if(process.argv.includes("--verify-island-approvals"))void require("../../../tools/verify-island-approvals.cjs")({win,island,controller,engine:nativeEngine,pendingApprovals});
   if(process.argv.includes("--verify-overlay-order"))void require("../../../tools/verify-overlay-order.cjs")({win,island,overlay:controlOverlay,engine:nativeEngine,screen});
   if(process.argv.includes("--verify-control-overlay"))void require("../../../tools/verify-control-overlay.cjs")({win,overlay:controlOverlay,engine:nativeEngine,screen});
