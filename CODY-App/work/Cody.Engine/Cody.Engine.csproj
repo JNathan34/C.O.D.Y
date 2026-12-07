@@ -21,7 +21,7 @@
   <ItemGroup>
     <Reference Include="sherpa-onnx"><HintPath>../wake-dotnet/managed/lib/net8.0/sherpa-onnx.dll</HintPath></Reference>
     <Content Include="../wake-dotnet/runtime/runtimes/win-x64/native/*.dll" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="BundledResources/wake/*" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="BundledResources/wake/**/*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <Reference Include="Microsoft.InteractiveExperiences.Projection">

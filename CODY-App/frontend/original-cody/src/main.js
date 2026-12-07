@@ -414,7 +414,9 @@ else app.whenReady().then(async()=>{
     },pictures:path.join(app.getPath('pictures'),'C.O.D.Y'),videos:path.join(app.getPath('videos'),'C.O.D.Y'),annotations,monitorAccess});
   controller.captureDisplay=id=>screenCapture.frameSource(id);
   let lastSavedCapture=null;screenCapture.on('change',state=>{sendUI('capture-state',state);refreshIslandCards();if(state.status==='starting')island.collapse();if(state.status==='saved'&&state.savedPath!==lastSavedCapture){lastSavedCapture=state.savedPath;showQuickCard({kind:'utility',text:'Recording saved',detail:'Click to open',icon:'camera',captureKind:'recording'});}if(state.status==='error')showQuickCard({kind:'utility',text:'Recording error',detail:state.error,icon:'circle-alert'});});
-  monitors=new IslandMonitors({settingsFile:path.join(app.getPath('userData'),'island-monitors.json'),weather,readDesktopFrames:()=>nativeEngine.request('desktop-frames'),fetcher:(url,options)=>require('electron').net.fetch(url,options)});
+  const frameLayout=require('./native-layout').nativeLayout({packaged:app.isPackaged,resourcesPath:process.resourcesPath,userData:app.getPath('userData')});
+  const fpsCounter=new (require('./focused-fps').FocusedFps)({executable:path.join(frameLayout.directory,'Tools','PresentMon','PresentMon.exe'),readTarget:()=>nativeEngine.request('foreground-frame-target')});
+  monitors=new IslandMonitors({fpsCounter,settingsFile:path.join(app.getPath('userData'),'island-monitors.json'),weather,fetcher:(url,options)=>require('electron').net.fetch(url,options)});
   let lastMonitorActive=false;monitors.on('change',state=>{sendUI('monitor-state',state);refreshIslandCards();if(state.active&&!lastMonitorActive)island.showCompact({automatic:true});lastMonitorActive=state.active;});
   stickyNotes=new StickyNotes({BrowserWindow,ipcMain,file:path.join(app.getPath('userData'),'sticky-notes.json'),
     displays:()=>monitorAccess.all(),primary:()=>monitorAccess.primary(),

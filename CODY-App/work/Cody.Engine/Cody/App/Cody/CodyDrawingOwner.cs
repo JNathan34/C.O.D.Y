@@ -60,10 +60,9 @@ internal static class CodyDrawingOwner
 
     private static nint Root(nint window)
     {
-        var island = Volatile.Read(ref client);
-        // An owned Electron window has its own foreground view even if the
-        // Island is its owner in the Windows z-order.
-        return GetAncestor(window, island.Handle != 0 && Pid(window) == island.Pid ? 2u : 3u);
+        // A foreground dialog is its own visible view. GA_ROOTOWNER would
+        // silently replace it with the covered parent app and its geometry.
+        return GetAncestor(window, 2);
     }
     private static nint Front()
     {
@@ -101,7 +100,32 @@ internal static class CodyDrawingOwner
             Pid(window.Handle) == window.Pid ? window : null;
     }
 
-    internal static ForegroundApp Capture()
+    private static Window VisibleView(Window remembered)
+    {
+        if (remembered == null || !GetWindowRect(remembered.Handle, out var bounds)) return null;
+        int x = bounds.Left + (bounds.Right - bounds.Left) / 2;
+        int y = bounds.Top + (bounds.Bottom - bounds.Top) / 2;
+        Window visible = null;
+        // Focus history is not z-order: a window can be shown or raised without
+        // activation. Resolve the view underneath CODY on the remembered app's
+        // display instead of binding to a covered historical window.
+        EnumWindows((window, _) => {
+            int pid = Pid(window);
+            var kind = new StringBuilder(128);
+            GetClassName(window, kind, kind.Capacity);
+            if (!IsWindowVisible(window) || IsIconic(window) || IsNeutral(window, pid) ||
+                kind.ToString() is "HeyClickyDrawingWindow" or "HeyClickyOverlayWindow" or "SysShadow" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" ||
+                DwmGetWindowAttribute(window, 14, out int cloaked, 4) == 0 && cloaked != 0 ||
+                ((long)GetWindowLongPtr(window, -20) & 0x20) != 0 ||
+                !GetWindowRect(window, out var rect) ||
+                x < rect.Left || x >= rect.Right || y < rect.Top || y >= rect.Bottom) return true;
+            visible = new Window(window, pid);
+            return false;
+        }, 0);
+        return visible;
+    }
+
+    private static Window CaptureWindow()
     {
         nint front = Front();
         int pid = Pid(front);
@@ -111,8 +135,13 @@ internal static class CodyDrawingOwner
             Remember(front);
             target = new Window(front, pid);
         }
-        else target = Last();
-        if (target == null || IsIconic(target.Handle) || !IsWindowVisible(target.Handle)) return null;
+        else target = VisibleView(Last());
+        return target == null || IsIconic(target.Handle) || !IsWindowVisible(target.Handle)?null:target;
+    }
+    internal static ForegroundApp Capture()
+    {
+        var target=CaptureWindow();
+        if(target==null)return null;
         try
         {
             using var process = Process.GetProcessById(target.Pid);
@@ -140,7 +169,7 @@ internal static class CodyDrawingOwner
         }
         // Opening the Island is neutral. A genuine app change updates Last and
         // hides old annotations, including while the Island is opened again.
-        var last = Last();
+        var last = VisibleView(Last());
         return last?.Handle == app.WindowHandle && last.Pid == app.ProcessId;
     }
 
@@ -150,11 +179,23 @@ internal static class CodyDrawingOwner
         var title = new StringBuilder(256);
         GetWindowText(front, title, title.Capacity);
         var last = Last();
-        return new { foreground = front.ToString(), foregroundPid = Pid(front), clientPid = Volatile.Read(ref client).Pid,
+        // Diagnostics run on the drawing thread. Process-name/version lookup
+        // here made frequent timing observations stall the very loop measured.
+        var captured = CaptureWindow();
+        var capturedTitle=new StringBuilder(1024);
+        if(captured!=null)GetWindowText(captured.Handle,capturedTitle,capturedTitle.Capacity);
+        return new { foreground = front.ToString(), foregroundPid = Pid(front), capturedWindow = captured?.Handle.ToString(), capturedTitle = captured==null?null:capturedTitle.ToString(), clientPid = Volatile.Read(ref client).Pid,
             enginePid = Environment.ProcessId, title = title.ToString(), lastWindow = last?.Handle.ToString(), lastPid = last?.Pid };
     }
 
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+    private struct Rect { public int Left, Top, Right, Bottom; }
+    private delegate bool WindowCallback(nint window, nint data);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(WindowCallback callback, nint data);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(nint window, out Rect rect);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(nint window, StringBuilder name, int length);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern nint GetWindowLongPtr(nint window, int index);
+    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(nint window, int attribute, out int value, int size);
     [DllImport("user32.dll")] private static extern nint GetAncestor(nint window, uint flags);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out int pid);
     [DllImport("user32.dll")] private static extern bool IsWindow(nint window);

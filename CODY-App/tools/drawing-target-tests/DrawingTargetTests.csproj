@@ -1,8 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net9.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net9.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><DrawingLegacySource Condition="'$(DrawingLegacySource)' == ''">../../work/Cody.Engine/Cody/App/Cody/CodyDrawingLegacyTarget.cs</DrawingLegacySource></PropertyGroup>
   <ItemGroup>
     <Compile Include="../../work/Cody.Engine/Cody/App/Cody/CodyDrawingTarget.cs" />
-    <Compile Include="../../work/Cody.Engine/Cody/App/Cody/CodyDrawingLegacyTarget.cs" />
+    <Compile Include="$(DrawingLegacySource)" />
+    <Compile Include="../../work/Cody.Engine/Cody/App/Cody/CodyDrawingValidation.cs" />
+    <Compile Include="../../work/Cody.Engine/Cody/App/Cody/CodyAccessibleIdentity.cs" />
     <Compile Include="../../work/Cody.Engine/Cody/App/Cody/CodyDrawingGeometry.cs" />
     <Compile Include="../../work/Cody.Contracts/Cody/RectD.cs" />
     <Compile Include="../../work/Cody.Contracts/Cody/PointD.cs" />

@@ -17,6 +17,10 @@ class Program
     }
     [STAThread]static void Main(string[] args)
     {
+        foreach(var text in new[]{"type hello in Word","write something in my Word doc","put this into Microsoft Word","type in the open Word document","type hello in a word doc"})
+            Check(CodyTextEntryIntent.Word(text),"Explicit Word destination: "+text);
+        foreach(var text in new[]{"type the word hello","type hello in Notepad","write a story about words","type hello","type \"in Word\" in Notepad","type Word document into Notepad"})
+            Check(!CodyTextEntryIntent.Word(text),"Preserve generic typing destination: "+text);
         foreach(var text in new[]{"spell check this message","Spellcheck that for me","proofread the selected text","fix my spelling","rewrite this message","could you please rephrase this","replace the selection"})
             Check(CodyTextEntryIntent.Replace(text),"Replacement intent: "+text);
         foreach(var text in new[]{"type hello","append hello","don't replace this message","write a story about spelling","type rewrite this into the search box"})

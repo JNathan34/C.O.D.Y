@@ -34,8 +34,21 @@ internal static class CodyDrawingGeometry
         return new RectD(x, y, Math.Max(a.Right, b.Right) - x, Math.Max(a.Bottom, b.Bottom) - y);
     }
 
+    // The compositor clips the stroke at the content boundary. Requiring the
+    // complete outline here hides a visible object as soon as its ink margin
+    // touches browser chrome or a site header.
     internal static bool Visible(RectD mark, RectD viewport, RectD overlay) =>
-        Intersection(mark, viewport) is { } clipped &&
-        Intersection(clipped, overlay) is { } visible &&
-        visible.Width + 2 >= mark.Width && visible.Height + 2 >= mark.Height;
+        Intersection(mark, viewport) is { } clipped && Intersection(clipped, overlay) != null;
+
+    internal static RectD ContentViewport(RectD page, RectD[] covers)
+    {
+        double top=page.Y,bottom=page.Bottom;
+        foreach(var cover in covers)
+        {
+            if(cover.X>page.X+2||cover.Right<page.Right-2)continue;
+            if(cover.Y<=page.Y+2)top=Math.Max(top,Math.Min(page.Bottom,cover.Bottom));
+            else if(cover.Bottom>=page.Bottom-2)bottom=Math.Min(bottom,Math.Max(page.Y,cover.Y));
+        }
+        return new RectD(page.X,top,page.Width,Math.Max(0,bottom-top));
+    }
 }

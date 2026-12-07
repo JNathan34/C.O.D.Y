@@ -120,6 +120,22 @@ internal static class CodyAccessibilityInput
         var before=prefix.GetText(200001);var middle=selected.GetText(200001);if(before.Length+middle.Length>current.Length||!current.StartsWith(before,StringComparison.Ordinal)||current.Substring(before.Length,middle.Length)!=middle)return null;
         return(before,middle,current[(before.Length+middle.Length)..]);
     }
+    internal static Task<Result> FocusWordDocument(nint root,Func<bool> valid)=>Run((automation,act)=>{
+        var documents=automation.ElementFromHandle(root).FindAll(4,automation.CreatePropertyCondition(30003,50030));
+        UiaElement document=null;
+        for(int i=0;i<Math.Min(documents.Length,100);i++){
+            var candidate=documents.GetElement(i);
+            if(Flag(candidate,30022)||!Flag(candidate,30010)||Flag(candidate,30019)||Pattern<UiaText>(candidate,10014)==null)continue;
+            if(document!=null)return new(Reason:"Word exposed several document editors. Choose the document to type in.");
+            document=candidate;
+        }
+        if(document==null)return new(Reason:"Word has no available document editor. Close any dialog or enable editing first.");
+        act();document.SetFocus();
+        for(int i=0;i<15&&valid()&&!automation.CompareElements(document,automation.GetFocusedElement());i++)Thread.Sleep(20);
+        return valid()&&automation.CompareElements(document,automation.GetFocusedElement())
+            ? new(true,true,"accessibility/word-focus") : new(Reason:"Word could not focus its document editor.");
+    },valid);
+
     internal static Task<Result> EnterText(nint root,string text,bool replace,Func<bool> valid,
         string pasteShortcut=null,CancellationToken cancellation=default)
     {

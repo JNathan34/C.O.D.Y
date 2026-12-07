@@ -32,7 +32,12 @@ Check(moved == new RectD(210, 57, 100, 36),true,"scroll and window movement tran
 var zoomed = CodyDrawingGeometry.Project(originalMark, originalTarget, new RectD(300, 250, 120, 30));
 Check(zoomed == new RectD(285, 238, 150, 54),true,"zoom preserves the original margin around the target");
 Check(CodyDrawingGeometry.Visible(moved,viewport,viewport),true,"visible content keeps its existing drawing");
-Check(CodyDrawingGeometry.Visible(new RectD(300,-20,100,60),viewport,viewport),false,"a partially clipped mark stays within the owner viewport");
+Check(CodyDrawingGeometry.Visible(new RectD(300,-20,100,60),viewport,viewport),true,"a partially visible outline remains while the compositor clips its off-page edge");
+Check(CodyDrawingGeometry.Visible(new RectD(300,-70,100,60),viewport,viewport),false,"an entirely offscreen outline hides");
+var headerViewport=CodyDrawingGeometry.ContentViewport(viewport,[new RectD(0,0,1200,90)]);
+Check(headerViewport==new RectD(0,90,1200,710),true,"site headers trim the content clip instead of hiding whole overlapping rings");
+Check(CodyDrawingGeometry.Visible(new RectD(300,80,100,60),headerViewport,viewport),true,"a ring overlapping a header keeps its visible lower portion");
+Check(CodyDrawingGeometry.Visible(new RectD(300,10,100,60),headerViewport,viewport),false,"ink entirely behind the header hides");
 Check(CodyDrawingGeometry.Visible(new RectD(1250,50,80,25),new RectD(0,0,1800,800),viewport),false,"a mark cannot spill onto a different display surface");
 Check(CodyDrawingGeometry.Visible(new RectD(-1740,120,90,35),new RectD(-1920,0,1920,1080),new RectD(-1920,0,1920,1080)),true,"window and overlay bounds support monitors with negative origins");
 var spanningOverlay = CodyDrawingGeometry.Union(viewport, new RectD(-1600,100,1200,900));

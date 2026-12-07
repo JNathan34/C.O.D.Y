@@ -298,10 +298,12 @@ public static class CodyEngineBridge
                     case "drawing-controls-test-card":
                     case "drawing-controls-test-empty":
                         if(host.Real.Canvas.IsShowingDrawing&&!zoomFixture)throw new InvalidOperationException("Keep the existing drawing; this check requires an empty canvas.");
+                        var rememberTestDrawing=CodyDrawingFollow.RememberCapture();
                         var emptyCaptures=await host.Real.Capture.CaptureAllAsync();
                         int testDisplay=request.TryGetProperty("displayIndex",out var selectedDisplay)?selectedDisplay.GetInt32():0;
                         if(testDisplay<0||testDisplay>=emptyCaptures.Count)throw new ArgumentOutOfRangeException("displayIndex");
                         var testFrame=emptyCaptures[testDisplay];
+                        rememberTestDrawing(testFrame,testFrame.Jpeg);
                         if(zoomFixture&&request.TryGetProperty("alternateLayout",out var alternate)&&alternate.ValueKind==JsonValueKind.True)
                         {
                             var bounds=testFrame.Display.BoundsPx;
@@ -322,7 +324,9 @@ public static class CodyEngineBridge
                     case "model-zoom-demo":
                         bool appendModel=request.TryGetProperty("append",out var appendModelValue)&&appendModelValue.ValueKind==JsonValueKind.True;
                         if(host.Real.Canvas.IsShowing&&host.Real.Canvas.InkedMarkCount>0&&!(zoomFixture&&appendModel))throw new InvalidOperationException("Keep the existing drawing; zoom verification requires an empty canvas.");
+                        var rememberModelDrawing=CodyDrawingFollow.RememberCapture();
                         var captures=await host.Real.Capture.CaptureAllAsync();var capture=captures.First();
+                        rememberModelDrawing(capture,capture.Jpeg);
                         if(appendModel)session.BeginDrawingProgram(capture,host.Services.Settings.CursorColorHex);
                         else host.Real.Canvas.BeginProgram(capture,host.Services.Settings.CursorColorHex);
                         bool streaming=request.TryGetProperty("streaming",out var streamingValue)&&streamingValue.ValueKind==JsonValueKind.True;host.Real.Canvas.IsStreamingNarration=streaming;
@@ -499,6 +503,7 @@ public static class CodyEngineBridge
                     case "clear-2d-drawings": await host.Real.ClearTwoDimensionalDrawings(); return new { cleared = true };
                     case "audio-state": return JsonSerializer.Deserialize<JsonElement>(NativeAudioControl.State());
                     case "desktop-frames": return CodyDesktopFrames.Snapshot();
+                    case "foreground-frame-target": return CodyForegroundFrames.Target();
                     case "audio-set":
                         NativeAudioControl.SetVolume(Math.Clamp(request.GetProperty("level").GetInt32(), 0, 100));
                         return JsonSerializer.Deserialize<JsonElement>(NativeAudioControl.State());

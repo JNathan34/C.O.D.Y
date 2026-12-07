@@ -123,10 +123,18 @@ internal sealed class CodyMonitorCapture(ScreenCaptureService inner) : IScreenCa
         : GetDisplays().FirstOrDefault() ?? new DisplayInfo(-1, "", default, default, 1, false);
 
     public Task<IReadOnlyList<ScreenCaptureFrame>> CaptureAllAsync(int maxDimension = 1280, int jpegQuality = 80, CancellationToken ct = default)
-        => !CodyMonitorAccess.HasPreference ? inner.CaptureAllAsync(maxDimension, jpegQuality, ct) : Capture(_ => maxDimension, ct);
+        => WithDrawingOwnership(() => !CodyMonitorAccess.HasPreference ? inner.CaptureAllAsync(maxDimension, jpegQuality, ct) : Capture(_ => maxDimension, ct));
 
     public Task<IReadOnlyList<ScreenCaptureFrame>> CaptureAllAtDisplayPointSizeAsync()
-        => !CodyMonitorAccess.HasPreference ? inner.CaptureAllAtDisplayPointSizeAsync() : Capture(ScreenCaptureService.DisplayPointSizeMaxDimension, default);
+        => WithDrawingOwnership(() => !CodyMonitorAccess.HasPreference ? inner.CaptureAllAtDisplayPointSizeAsync() : Capture(ScreenCaptureService.DisplayPointSizeMaxDimension, default));
+
+    private static async Task<IReadOnlyList<ScreenCaptureFrame>> WithDrawingOwnership(Func<Task<IReadOnlyList<ScreenCaptureFrame>>> capture)
+    {
+        var remember = CodyDrawingFollow.RememberCapture();
+        var frames = await capture().ConfigureAwait(false);
+        foreach (var frame in frames) remember(frame, frame.Jpeg);
+        return frames;
+    }
 
     public async Task<(byte[] Jpeg, int Width, int Height)> CaptureRegionAsync(DisplayInfo display, RectD region, int size = 1600, CancellationToken ct = default)
     {

@@ -54,41 +54,37 @@ test('Wi-Fi traffic waits for a baseline, measures both directions, and resets a
     time+=5000;reading={error:'unavailable'};monitors.sample();await flush();assert.equal(monitors.values.wifiSpeed.text,'Wi-Fi N/A');
   }finally{monitors.close();}
 });
-test('FPS provider failures remain unavailable instead of breaking every monitor',async()=>{
-  const monitors=new IslandMonitors({fpsProvider:()=>{throw Error('provider stopped');}});
-  try{await monitors.execute(monitorCommand('show FPS and RAM'));assert.equal(monitors.values.fps.text,'FPS N/A');assert.match(monitors.values.ram.text,/RAM/);}finally{monitors.close();}
-});
-test('FPS measures desktop frame deltas, including idle and counter resets',async()=>{
-  let time=1000,frames=200,applicationFps,reads=0;
-  const monitors=new IslandMonitors({now:()=>time,fpsProvider:()=>applicationFps,readDesktopFrames:async()=>{reads++;return {time,frames};}});
+test('FPS follows focused app samples and never falls back to desktop FPS',async()=>{
+  let time=1000,sample={fps:47,detail:'Game',tooltip:'Displayed FPS'},reads=0,stops=0;
+  const monitors=new IslandMonitors({now:()=>time,fpsCounter:{sample:async()=>{reads++;return sample;},stop:()=>stops++}});
   try{
     await monitors.execute(monitorCommand('show FPS 24/7'));await flush();
-    assert.equal(monitors.values.fps.text,'FPS …');
-    time+=1000;frames+=47;monitors.sample();await flush();
-    assert.equal(monitors.values.fps.text,'FPS 47');
-    assert.equal(monitors.values.fps.detail,'Desktop');
-    time+=1000;monitors.sample();await flush();
-    assert.equal(monitors.values.fps.text,'FPS 0');
-    time+=1000;frames=10;monitors.sample();await flush();
-    assert.equal(monitors.values.fps.text,'FPS …');
-    applicationFps=92;time+=1000;monitors.sample();await flush();
-    assert.equal(monitors.values.fps.text,'FPS 92');
-    assert.equal(monitors.values.fps.detail,'Application');
-    assert.equal(reads,4);
+    assert.equal(monitors.values.fps.text,'FPS 47');assert.equal(monitors.values.fps.detail,'Game');
+    time+=1000;sample={fps:30,detail:'Other game'};monitors.sample();await flush();
+    assert.equal(monitors.values.fps.text,'FPS 30');assert.equal(monitors.values.fps.detail,'Other game');
+    time+=1000;sample={fps:0,detail:'Other game'};monitors.sample();await flush();assert.equal(monitors.values.fps.text,'FPS 0');
+    time+=1000;sample={fps:null,detail:'Editor',tooltip:'Waiting for frames'};monitors.sample();await flush();
+    assert.equal(monitors.values.fps.text,'FPS …');assert.equal(monitors.values.fps.detail,'Editor');
+    assert.equal(monitors.snapshot().active,true);assert.equal(reads,4);assert.equal(stops,1);
   }finally{monitors.close();}
+  assert.equal(stops,2);
 });
-test('hiding FPS discards pending samples and stops desktop frame polling',async()=>{
-  let time=1000,resolve,reads=0;
-  const monitors=new IslandMonitors({now:()=>time,readDesktopFrames:()=>{reads++;return new Promise(done=>{resolve=done;});}});
+
+test('FPS errors keep its card visible without inventing a reading or hiding RAM',async()=>{
+  const monitors=new IslandMonitors({fpsCounter:{sample:async()=>{throw Error('denied');},stop(){}}});
+  try{await monitors.execute(monitorCommand('show FPS and RAM'));await flush();assert.equal(monitors.values.fps.text,'FPS …');assert.match(monitors.values.ram.text,/RAM/);assert.ok(monitors.snapshot().items.some(item=>item.id==='fps'));}finally{monitors.close();}
+});
+
+test('hiding FPS stops capture and discards a late focused-window reading',async()=>{
+  let time=1000,resolve,reads=0,stops=0;
+  const monitors=new IslandMonitors({now:()=>time,fpsCounter:{sample:()=>{reads++;return new Promise(done=>{resolve=done;});},stop:()=>stops++}});
   try{
-    await monitors.execute(monitorCommand('show FPS'));
-    await monitors.execute(monitorCommand('hide FPS counter'));
-    resolve({time,frames:100});await flush();
-    time+=1000;monitors.sample();
-    assert.deepEqual(monitors.snapshot().items,[]);
-    assert.equal(reads,1);
+    await monitors.execute(monitorCommand('show FPS'));await monitors.execute(monitorCommand('hide FPS counter'));
+    resolve({fps:100,detail:'Old game'});await flush();time+=1000;monitors.sample();
+    assert.deepEqual(monitors.snapshot().items,[]);assert.equal(reads,1);assert.equal(stops,2);
   }finally{monitors.close();}
 });
+
 test('monitor commands support multiple metrics, individual removal and clearing',()=>{
   assert.deepEqual(monitorCommand('show my cpu usage and ram'),{action:'show',metrics:['cpu','ram']});
   assert.deepEqual(monitorCommand('show me gpu temp'),{action:'show',metrics:['gpu']});
@@ -106,7 +102,7 @@ test('monitor values persist through sampling, remove individually, and never in
   try{
     await monitors.execute(monitorCommand('show cpu and ram'));time+=15000;monitors.sample();assert.deepEqual(monitors.snapshot().metrics,['cpu','ram']);
     await monitors.execute(monitorCommand('stop showing cpu'));assert.deepEqual(monitors.snapshot().metrics,['ram']);
-    await monitors.execute(monitorCommand('show fps and cpu temp'));assert.match(monitors.values.fps.text,/N\/A/);assert.equal(monitors.values.cpu.detail,'');assert.equal(monitors.values.gpu.detail,'');
+    await monitors.execute(monitorCommand('show fps and cpu temp'));assert.equal(monitors.values.fps.text,'FPS …');assert.equal(monitors.values.cpu.detail,'');assert.equal(monitors.values.gpu.detail,'');
     await monitors.execute(monitorCommand('clear the island'));assert.equal(monitors.snapshot().active,false);
   }finally{monitors.close();}
 });

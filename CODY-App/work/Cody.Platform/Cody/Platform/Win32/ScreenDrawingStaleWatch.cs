@@ -281,7 +281,8 @@ public sealed class ScreenDrawingStaleWatch : IDisposable, ILowLevelInputSink, I
 		long num = Interlocked.Exchange(ref pendingPointerEvent, 0L);
 		if (num != 0L && Volatile.Read(in hasFired) != 1)
 		{
-			bool flag = num >> 62 == 2;
+			// Wheel=2 occupies bit 63, so a signed shift produces -2.
+			bool flag = (ulong)num >> 62 == 2;
 			int x = (int)(((num >> 31) & 0x7FFFFFFF) + (long)displayBoundsPx.X);
 			int y = (int)((num & 0x7FFFFFFF) + (long)displayBoundsPx.Y);
 			nint ancestor = GetAncestor(WindowFromPoint(new NativePoint

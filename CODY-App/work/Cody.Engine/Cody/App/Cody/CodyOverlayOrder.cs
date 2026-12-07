@@ -57,13 +57,16 @@ internal static class CodyOverlayOrder
             int index=stack.IndexOf(surface);if(index<0)continue;
             if(((long)GetWindowLongPtr(surface,-20)&8)==0)return true;
             if(island!=0&&Visible(island)&&Overlap(surface,island)&&stack.IndexOf(island)>index)return true;
-            // The canvas spans the whole display but is mostly transparent.
-            // Its bounds must not cause a fight with taskbars and other overlays.
-            // Only the explicit computer-control layers need external-app repair.
-            if(!layers.Contains(surface))continue;
+            // Drawing canvases also need to stay above real app windows. A
+            // foreground/topmost app can otherwise cover their ink indefinitely.
+            // Ignore shell surfaces and passive overlays for the full-display
+            // transparent canvas so it does not fight taskbars or other HUDs.
             for(int i=0;i<index;i++){
                 var window=stack[i];GetWindowThreadProcessId(window,out uint pid);
                 if(pid==clientPid||protectedWindows.Contains(window)||window==island)continue;
+                if(!layers.Contains(surface)&&
+                    (Class(window) is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "Progman" or "WorkerW" ||
+                     ((long)GetWindowLongPtr(window,-20)&(0x20|0x80|0x08000000))!=0))continue;
                 if(Overlap(surface,window))return true;
             }
         }

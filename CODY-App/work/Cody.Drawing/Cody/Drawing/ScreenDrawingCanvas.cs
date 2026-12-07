@@ -511,6 +511,15 @@ public sealed class ScreenDrawingCanvas : IScreenDrawingCanvas, IDisposable
 		}
 	}
 
+	// Geometry tracking uses the same high-resolution waitable timer as the pen.
+	// Task.Delay is quantized on Windows and can add an extra frame of scroll lag.
+	public Action ScheduleDrawingUpdate(int delayMilliseconds, Action action)
+	{
+		if (!thread.IsCurrent) throw new InvalidOperationException("Schedule drawing updates on the drawing thread.");
+		int token = thread.ScheduleTimer(DrawingThread.Now + Math.Max(1, delayMilliseconds) / 1000d, action);
+		return () => thread.CancelTimer(token);
+	}
+
 	private void PostToDrawingThread(Action action)
 	{
 		thread.Post(() =>

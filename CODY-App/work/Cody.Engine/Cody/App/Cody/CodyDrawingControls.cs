@@ -92,6 +92,9 @@ internal static class CodyDrawingControls
         private readonly CodyDrawingFollow follow;
         private readonly IDisposable presses;
         private ScreenDrawingStaleWatch stale;
+        private IDisposable scrollingInput;
+        private Action cancelRearm;
+        private int scrollQueued;
         private bool disposed;
         private bool scopeHidden;
         private readonly HashSet<nint> hiddenModels=new();
@@ -108,7 +111,7 @@ internal static class CodyDrawingControls
                 stage.IsVisible=true;
             }
             follow=new CodyDrawingFollow(display,Field(canvas,"screenshotJpeg") as byte[],
-                (Vector2)(Field(canvas,"canvasSize")??Vector2.Zero),Post,ResizeSurface,CloseMarks);
+                (Vector2)(Field(canvas,"canvasSize")??Vector2.Zero),Post,ResizeSurface,CloseMarks,canvas.ScheduleDrawingUpdate,ClipSurface);
             ApplyScope(ScopeVisible);
             if(CodyDrawingFollow.ContentTrackingEnabled&&follow.Available)
                 presses=new PointerInput().WatchPresses(point=>Post(()=>Press(point)));
@@ -146,7 +149,48 @@ internal static class CodyDrawingControls
         internal Vector2 Offset=>follow.Offset;
         internal bool CanContinue(ScreenCaptureFrame frame)=>follow.CanContinue(frame);
         internal object Inspect()=>follow.Inspect();
-        private void Arm()=>stale=new ScreenDrawingStaleWatch(display,Fire);
+        private RectD? contentClip;
+        private CompositionRectangleGeometry contentClipGeometry;
+        private void ClipSurface(RectD? bounds)
+        {
+            if(bounds==contentClip)return;
+            if(Property(Field(canvas,"painter"),"StageVisual") is not Visual stage)return;
+            contentClip=bounds;
+            if(bounds is not {} region){stage.Clip=null;return;}
+            if(contentClipGeometry==null)
+            {
+                contentClipGeometry=stage.Compositor.CreateRectangleGeometry();
+                stage.Clip=stage.Compositor.CreateGeometricClip(contentClipGeometry);
+            }
+            var original=display.BoundsPx;
+            contentClipGeometry.Offset=new Vector2((float)((region.X-original.X)/display.Scale),(float)((region.Y-original.Y)/display.Scale));
+            contentClipGeometry.Size=new Vector2((float)(region.Width/display.Scale),(float)(region.Height/display.Scale));
+            if(stage.Clip==null)stage.Clip=stage.Compositor.CreateGeometricClip(contentClipGeometry);
+        }
+        private void Arm()
+        {
+            stale=new ScreenDrawingStaleWatch(display,Fire);
+            follow.InputWatchRearmed();
+        }
+        private void Scroll()
+        {
+            follow.ScreenChanged("scroll");
+            follow.Tick();
+            cancelRearm?.Invoke();
+            cancelRearm=canvas.ScheduleDrawingUpdate(350,RearmAfterScroll);
+        }
+        private void RearmAfterScroll()
+        {
+            cancelRearm=null;
+            if(disposed)return;
+            if(follow.IsMoving)
+            {
+                cancelRearm=canvas.ScheduleDrawingUpdate(100,RearmAfterScroll);
+                return;
+            }
+            scrollingInput?.Dispose();scrollingInput=null;
+            Arm();
+        }
         private void ResizeSurface(RectD bounds)
         {
             if (Field(canvas,"overlay") is not {} overlay ||
@@ -163,7 +207,28 @@ internal static class CodyDrawingControls
         }
         internal void Fire(string reason)=>Post(()=>{
             if(disposed||!canvas.IsShowing||canvas.IsDrawingFadedAway)return;
-            stale.Dispose();
+            stale?.Dispose();
+            if(reason=="scroll"&&follow.TracksContent)
+            {
+                if(scrollingInput==null)
+                    scrollingInput=new ClickyTakeBackWatch((kind,point)=>
+                    {
+                        if(kind!=ClickyTakeBackWatch.Kind.Wheel||!display.BoundsPx.Contains(point)||
+                            Interlocked.Exchange(ref scrollQueued,1)!=0)return;
+                        Post(()=>
+                        {
+                            Volatile.Write(ref scrollQueued,0);
+                            if(!disposed&&follow.OwnerForeground)Scroll();
+                        });
+                    });
+                Scroll();
+                if(follow.OwnerForeground&&!canvas.IsStreamingNarration&&ModelCount(canvas)==0&&
+                    Field(canvas,"UserActedOnScreen") is EventHandler<string> scrolled)
+                    Invoke(canvas,"Raise",(Action)(()=>scrolled(canvas,"scroll")));
+                return;
+            }
+            cancelRearm?.Invoke();cancelRearm=null;
+            scrollingInput?.Dispose();scrollingInput=null;
             if(!CodyDrawingFollow.ContentTrackingEnabled && reason == "scroll")
             {
                 Arm();
@@ -229,6 +294,8 @@ internal static class CodyDrawingControls
         {
             disposed=true;
             stale?.Dispose();
+            cancelRearm?.Invoke();cancelRearm=null;
+            scrollingInput?.Dispose();scrollingInput=null;
             presses?.Dispose();
             follow.Dispose();
         }

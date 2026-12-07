@@ -2,7 +2,7 @@
 const {EventEmitter}=require('node:events'),{spawn}=require('node:child_process');
 const {phrasesFor}=require('./wake-listener');
 const MAX_QUEUED_FRAMES=300; // Six seconds of 20 ms PCM frames.
-function stripWakeText(text){return String(text||'').trim().replace(/^(?:(?:hey|ok(?:ay)?)[,\s]*)?(?:c[.\s]*o[.\s]*d[.\s]*y|codey|codi)\b[\s,.:;!?-]*/i,'').trim();}
+function stripWakeText(text){return String(text||'').trim().replace(/^(?:(?:hey|ay|ey|ok(?:ay)?)[,\s]*)?(?:c[.\s]*o[.\s]*d[.\s]*y|codey|codi)\b[\s,.:;!?-]*/i,'').trim();}
 function isListeningCancellation(text){
  const value=stripWakeText(text).toLowerCase().replace(/[’]/g,"'").replace(/[.!?,;]+$/,'').trim();
  const command="(?:cancel(?: (?:that|this|(?:this|the|my) request))?|stop(?: listening)?|never ?mind|forget (?:it|that))";
@@ -27,11 +27,12 @@ class KeywordWakeListener extends EventEmitter{
  constructor({launch,canListen=()=>null,canCapture=()=>null,beginVoice,forwardAudio,endVoice,cancelVoice,onWake=()=>{},spawnProcess=spawn,now=Date.now}={}){
   super();Object.assign(this,{launch,canListen,canCapture,beginVoice,forwardAudio,endVoice,cancelVoice,onWake,spawnProcess,now});this.enabled=false;this.capture=false;this.opening=false;this.finishing=false;this.phrases=[];this.mode='off';this.message='Hands-free listening is off.';this.epoch=0;this.generation=0;this.cooldown=0;this.failures=0;this.poll=setInterval(()=>this.update(),100);this.poll.unref?.();
  }
- snapshot(){return {enabled:this.enabled,mode:this.mode,message:this.message,phrases:[...this.phrases],local:true,detector:'keyword'};}
+ snapshot(){return {enabled:this.enabled,mode:this.mode,message:this.message,phrases:[...this.phrases],microphone:this.microphone||null,local:true,detector:'keyword'};}
  setMuted(muted){this.muted=Boolean(muted);if(this.muted){this.stop();this.status('paused','C.O.D.Y. microphone is muted. Press Ctrl + Alt + M to unmute.');}else this.update();}
  status(mode,message){if(mode===this.mode&&message===this.message)return;this.mode=mode;this.message=message;this.emit('change',this.snapshot());}
  configure(prefs){const phrases=phrasesFor(prefs),changed=JSON.stringify(phrases)!==JSON.stringify(this.phrases);this.phrases=phrases;this.enabled=prefs.wakeWordEnabled===true;if(changed||!this.enabled)this.stop();if(!this.enabled)this.status('off','Hands-free listening is off.');else this.update();return this.snapshot();}
  stop(){
+  this.microphone=null;
   this.generation++;this.finishing=false;this.aborting=false;clearTimeout(this.startup);clearTimeout(this.retry);this.retry=null;this.ready=false;this.wire=null;this.confirmed=null;this.lastState=null;this.cancelCandidate=null;this.queuedWake=null;this.stream=null;
   const pending=this.pending;this.pending=null;if(pending){clearTimeout(pending.timer);pending.reject(Error('Wake listener stopped.'));}
   const child=this.child;this.child=null;if(child)try{child.stdin.end(JSON.stringify({mode:'quit',epoch:++this.epoch})+'\n');child.kill();}catch{}
@@ -96,6 +97,7 @@ class KeywordWakeListener extends EventEmitter{
   }
   if(value.type==='state'){
    if(value.epoch!==this.epoch)return;this.confirmed=value.epoch;this.lastState=value;
+   if(typeof value.microphone==='string')this.microphone=value.microphone.slice(0,160);
    if(this.pending?.epoch===value.epoch){clearTimeout(this.pending.timer);this.pending.resolve(value);this.pending=null;}
    if(value.mode==='listening')this.failures=0;
    const queued=this.queuedWake;this.queuedWake=null;

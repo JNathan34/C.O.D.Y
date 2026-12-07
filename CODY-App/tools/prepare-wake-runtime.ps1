@@ -23,4 +23,18 @@ Copy-Item -LiteralPath (Join-Path $model 'joiner-epoch-13-avg-2-chunk-16-left-64
 Copy-Item -LiteralPath (Join-Path $model 'tokens.txt') -Destination (Join-Path $destination 'tokens.txt') -Force
 Write-Host 'Pinned local wake detector runtime and model are ready.'
 
+# English phrases use a wordpiece model trained on English speech. Keep the
+# existing phone model for the separately guarded, shorter bare-name detector.
+$englishArchive = Join-Path $reworkRoot 'work\wake-english-model.tar.bz2'
+Get-WakeAsset 'https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2' $englishArchive 'F170013B4716E41B62B9BFD809687C207CEF798EF9BC6534D524E17AF9B6561A'
+tar -xf $englishArchive -C (Join-Path $reworkRoot 'work')
+if ($LASTEXITCODE -ne 0) { throw 'Could not extract the English wake model.' }
+$englishModel = Join-Path $reworkRoot 'work\sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01'
+$englishDestination = Join-Path $destination 'english'
+New-Item -ItemType Directory -Path $englishDestination -Force | Out-Null
+foreach ($part in @('encoder','decoder','joiner')) {
+    Copy-Item -LiteralPath (Join-Path $englishModel ($part + '-epoch-12-avg-2-chunk-16-left-64.int8.onnx')) -Destination (Join-Path $englishDestination ($part + '.onnx')) -Force
+}
+Copy-Item -LiteralPath (Join-Path $englishModel 'tokens.txt') -Destination (Join-Path $englishDestination 'tokens.txt') -Force
+
 Get-WakeAsset 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx' (Join-Path $destination 'silero-vad.onnx') '9E2449E1087496D8D4CABA907F23E0BD3F78D91FA552479BB9C23AC09CBB1FD6'

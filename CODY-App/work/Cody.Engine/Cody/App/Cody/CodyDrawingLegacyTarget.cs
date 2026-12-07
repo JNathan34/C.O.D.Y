@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
 
@@ -9,12 +10,16 @@ namespace HeyClicky.App.Cody;
 // than UIA. Hit-test the retained owner's tree, never the desktop overlay.
 internal static class CodyDrawingLegacyTarget
 {
+    internal const int PageValidationIntervalMs=125;
     internal sealed record Node(Accessible Provider, int Child = 0)
     {
+        private byte[] stableIdentity;
         internal byte[] Identity
         {
             get
             {
+                if(stableIdentity!=null)return stableIdentity;
+                if(CodyAccessibleIdentity.Read(Provider,Child) is {} ia2Identity)return stableIdentity=ia2Identity;
                 if (Provider is not AccIdentity source) return null;
                 nint data=0;
                 try
@@ -73,7 +78,7 @@ internal static class CodyDrawingLegacyTarget
                 yield return node;
             }
         }
-        internal Node Hit(PointD point, Func<bool> valid)
+        internal Node Hit(PointD point, Func<bool> valid,bool firstMatch=false)
         {
             Node node = this;
             int remaining = 500;
@@ -95,6 +100,7 @@ internal static class CodyDrawingLegacyTarget
                         if (!candidate.Visible || candidate.Bounds is not { } box || !box.Contains(point)) continue;
                         double area = box.Width * box.Height;
                         if (area < smallest) { containing = candidate; smallest = area; }
+                        if(firstMatch)break;
                     }
                     if (containing == null) return node;
                     next = containing;
@@ -118,22 +124,76 @@ internal static class CodyDrawingLegacyTarget
         }
     }
 
-    internal sealed record Document(Node Root, Node Element, Node Tab, string Url, nint Window = 0, bool Firefox = false)
-    { internal string Status = "captured"; }
-    internal sealed class Anchor(Node element, RectD original, bool control)
+    internal sealed record Document(Node Root, Node Element, Node Tab, string Url, nint Window = 0, bool Firefox = false, bool Browser = false)
     {
+        internal string Status = "captured";
+        internal Node ContentParent;
+        internal RectD? Viewport;
+        internal EdgeCover TopCover,BottomCover;
+        internal bool CoversCaptured;
+        internal RectD? CoverViewport;
+        internal RectD[] Covers=[];
+        internal long NextCoverDiscovery;
+        internal long NextCoverRead;
+        internal long ContextReadMs,TargetReadMs,CoverReadMs;
+        internal int CoverDiscoveries;
+        internal bool CoversDirty=true;
+        internal readonly CodyDrawingValidation PageGuard=new();
+    }
+    internal sealed class EdgeCover(Node node,bool top)
+    {
+        internal Node Node=node;
+        internal bool Top=top,OnEdge,Excluded;
+        internal int? TargetId;
+        internal int TargetCount;
+    }
+    internal sealed class Anchor(Node element, RectD original, bool control, bool image = false,bool asyncValidation=false)
+    {
+        internal Node Element=>element;
         internal RectD Original => original;
         internal bool Control => control;
-        private readonly string content = element.Name + "\n" + element.Value;
+        internal bool Image => image;
+        private string originalName = element.Name;
+        private readonly string originalValue = element.Value;
+        private readonly long nameWarmupUntil=Environment.TickCount64+750;
         private long nextCheck;
         private bool replaced;
-        internal RectD? Read()
+        private readonly CodyDrawingValidation contentValidation=new();
+        private (bool Active,string Status) CheckContent(Func<bool> valid=null)
         {
-            if (replaced || !element.Visible) return null;
-            if (Environment.TickCount64 >= nextCheck)
+            if(valid!=null&&!valid())throw new OperationCanceledException();
+            if(asyncValidation&&!element.Visible)return(false,"target unavailable");
+            if(valid!=null&&!valid())throw new OperationCanceledException();
+            string name=element.Name;
+            if(valid!=null&&!valid())throw new OperationCanceledException();
+            string value=element.Value;
+            if(originalName.Length==0&&name.Length>0&&Environment.TickCount64<=nameWarmupUntil&&value==originalValue)
+                originalName=name;
+            return(originalName==name&&originalValue==value,"target content changed");
+        }
+        internal RectD? Read(bool verifyContent=true,Func<bool> metadataValid=null)
+        {
+            if (replaced || !asyncValidation&&!element.Visible) return null;
+            if(asyncValidation)
+            {
+                var validation=contentValidation.Current??contentValidation.Seed(()=>(true,"active"));
+                // A Firefox name query can monopolize its accessibility
+                // server even on a different client thread. Defer it while
+                // scrolling; retain location/state reads and page validation.
+                if(verifyContent)contentValidation.Refresh(()=>CheckContent(metadataValid),metadataValid??(()=>true),250);
+                if(!validation.Active)
+                {
+                    if(validation.Status=="target content changed"){replaced=true;return null;}
+                    if(verifyContent)return null;
+                }
+            }
+            else if (verifyContent&&Environment.TickCount64 >= nextCheck)
             {
                 nextCheck = Environment.TickCount64 + 250;
-                replaced = content != element.Name + "\n" + element.Value;
+                // Gecko can expose geometry/identity before its remote name
+                // cache arrives. Enrich a blank initial name once during
+                // acquisition; established names and values remain guarded.
+                replaced = !CheckContent().Active;
             }
             return replaced ? null : element.Bounds;
         }
@@ -147,7 +207,7 @@ internal static class CodyDrawingLegacyTarget
         if (AccessibleObjectFromWindow(window, 0xFFFFFFFC, ref iid, out var provider) < 0 || provider == null) return null;
         var root = new Node(provider);
         var document = firefox
-            ? ActiveDocumentAt(window, viewport, valid, IsFirefoxPage) ?? ActiveFirefoxDocument(root, viewport, valid)
+            ? ActiveFirefoxDocument(root, viewport, valid) ?? ActiveDocumentAt(window, viewport, valid, IsFirefoxPage)
             : DocumentAt(root, viewport, valid);
         Node contentRoot = root;
         if (document == null)
@@ -178,17 +238,18 @@ internal static class CodyDrawingLegacyTarget
         }
         if (document == null || !valid()) return null;
         Node tab = null;
-        if (browser)
+        if (browser && !firefox)
         {
             int budget = 500;
             tab = Find(root, node => node.Role == 37 && (node.State & 2) != 0 && node.Visible, ref budget, valid);
         }
-        return new Document(contentRoot, document, tab, document.Value, window, firefox);
+        return new Document(contentRoot, document, tab, document.Value, window, firefox,browser);
     }
 
     internal static CodyDrawingTarget.Frame Read(Document document, RectD viewport,
-        IReadOnlyList<CodyDrawingTarget.Query> queries, Func<bool> valid)
+        IReadOnlyList<CodyDrawingTarget.Query> queries, Func<bool> valid, bool geometryOnly = false,bool allowCoverDiscovery=true,Func<bool> discoveryValid=null)
     {
+        long phase=Stopwatch.GetTimestamp();
         using var dpi = new PhysicalCoordinates();
         valid = WithinBudget(valid, 550);
         if (!valid()) return null;
@@ -198,10 +259,31 @@ internal static class CodyDrawingLegacyTarget
             catch (COMException ex) when (ex.HResult == unchecked((int)0x80040201))
             { return new CodyDrawingTarget.Frame([], TabClosed: true); }
         }
+        // A hidden or navigated retained page already proves this annotation
+        // is inactive. Do not search the browser's other pages in that case.
+        if(document.Firefox)
+        {
+            (bool Active,string Status) CheckPage()=>!document.Element.Visible?(false,"document offscreen"):
+                document.Element.Value!=document.Url?(false,"document URL changed"):(true,"active");
+            var guard=document.PageGuard.Current??document.PageGuard.Seed(CheckPage);
+            // Page identity is a safety check, not a position sample. Asking
+            // Gecko for state/URL on every animation frame competes with APZ.
+            document.PageGuard.Refresh(CheckPage,valid,PageValidationIntervalMs);
+            if(!guard.Active||guard.AgeMs>750)
+            {
+                document.Status=guard.AgeMs>750?"page validation unavailable":guard.Status;
+                return new CodyDrawingTarget.Frame([],Unverified:guard.AgeMs>750);
+            }
+        }
+        else
+        {
+            if(!document.Element.Visible){document.Status="document offscreen";return new CodyDrawingTarget.Frame([]);}
+            if(document.Element.Value!=document.Url){document.Status="document URL changed";return new CodyDrawingTarget.Frame([]);}
+        }
         // A retained renderer HWND can remain alive underneath a different tab
         // or view in the same top-level window. Resolve the currently visible
         // owner child instead of asking that old renderer about itself.
-        var current = document.Firefox
+        var current = geometryOnly?document.Element:document.Firefox
             ? ReadActiveFirefoxDocument(document, viewport, valid)
             : document.Window == 0 ? DocumentAt(document.Root, viewport, valid)
                 : ActiveDocumentAt(document.Window, viewport, valid);
@@ -219,13 +301,15 @@ internal static class CodyDrawingLegacyTarget
                 Within(focused,document.Element,valid))
                 current=document.Element;
         }
-        document.Status = !document.Element.Visible ? "document offscreen" :
-            document.Element.Value != document.Url ? "document URL changed" :
-            current == null ? "no active document" :
-            !Within(current, document.Element, valid) ? "different document" : "active";
+        document.Status = current == null ? "no active document" :
+            !Within(current,document.Element,valid) ? "different document" : "active";
         // An incomplete provider read does not prove that the page changed.
         if (document.Status == "no active document") return null;
         if (document.Status != "active") return new CodyDrawingTarget.Frame([]);
+        if(!geometryOnly||document.Viewport==null)
+            document.Viewport=document.Element.Bounds is {} page?CodyDrawingGeometry.Intersection(page,viewport):null;
+        document.ContextReadMs=(long)Stopwatch.GetElapsedTime(phase).TotalMilliseconds;
+        phase=Stopwatch.GetTimestamp();
         var readings = new List<CodyDrawingTarget.Reading>();
         foreach (var query in queries)
         {
@@ -233,16 +317,27 @@ internal static class CodyDrawingLegacyTarget
             var anchor = query.Anchor;
             try
             {
-                if (anchor == null && query.Bind && Bind(document.Element, query.OriginalBox, valid) is { } legacy)
+                if (anchor == null && query.Bind && Bind(document.Element, query.OriginalBox, valid,document.Firefox) is { } legacy)
                     anchor = new CodyDrawingTarget.Anchor(null, null, legacy.Original, legacy.Control, legacy);
-                readings.Add(new CodyDrawingTarget.Reading(query.Id, anchor, anchor?.Read()));
+                var bounds=anchor?.Read(verifyContent:allowCoverDiscovery,metadataValid:discoveryValid);
+                readings.Add(new CodyDrawingTarget.Reading(query.Id, anchor, bounds));
             }
             catch (COMException) { readings.Add(new CodyDrawingTarget.Reading(query.Id, anchor, null, Unavailable: true)); }
         }
-        return new CodyDrawingTarget.Frame(readings.ToArray());
+        document.TargetReadMs=(long)Stopwatch.GetElapsedTime(phase).TotalMilliseconds;
+        phase=Stopwatch.GetTimestamp();
+        var covers=ReadCovers(document,valid,!geometryOnly,readings,allowCoverDiscovery,discoveryValid);
+        document.CoverReadMs=(long)Stopwatch.GetElapsedTime(phase).TotalMilliseconds;
+        RectD? contentViewport=document.Viewport is {} visiblePage?CodyDrawingGeometry.ContentViewport(visiblePage,covers):null;
+        if(contentViewport is {} content)
+            for(int i=0;i<readings.Count;i++)
+                if(readings[i] is {Anchor:{} anchor,Bounds:{} measured} reading)
+                    readings[i]=reading with{Covered=CodyDrawingGeometry.Intersection(
+                        CodyDrawingGeometry.Project(queries.First(query=>query.Id==reading.Id).OriginalBox,anchor.Original,measured),content)==null};
+        return new CodyDrawingTarget.Frame(readings.ToArray(),Viewport:contentViewport);
     }
 
-    private static Anchor Bind(Node document, RectD box, Func<bool> valid)
+    private static Anchor Bind(Node document, RectD box, Func<bool> valid,bool asyncValidation=false)
     {
         Anchor text = null;
         foreach (double fraction in new[] { .5, .1, .04, .74, .93 })
@@ -256,19 +351,112 @@ internal static class CodyDrawingLegacyTarget
                 if (Same(ancestor, document)) { belongs = true; break; }
             }
             if (!belongs) continue;
+            Anchor imageAnchor = null;
             int ancestors = 0;
             for (var node = leaf; node != null && !Same(node, document) && ancestors++ < 64 && valid(); node = node.Parent)
             {
                 if (!node.Visible || node.Bounds is not { } bounds) continue;
                 int role = node.Role;
-                if (role == 40 && CodyDrawingGeometry.FitsImage(box, bounds)) return new Anchor(node, bounds, false);
+                if (role == 40 && CodyDrawingGeometry.FitsImage(box, bounds)) imageAnchor ??= new Anchor(node, bounds, false,image:true,asyncValidation:asyncValidation);
                 if (!Fits(box, bounds)) continue;
                 if (role is 30 or 34 or 35 or 43 or 44 or 45 or 46)
-                    return new Anchor(node, bounds, true);
-                if (text == null && role == 41 && !string.IsNullOrWhiteSpace(node.Name)) text = new Anchor(node, bounds, false);
+                    return new Anchor(node, bounds, true,asyncValidation:asyncValidation);
+                if (text == null && role == 41 && !string.IsNullOrWhiteSpace(node.Name)) text = new Anchor(node, bounds, false,asyncValidation:asyncValidation);
             }
+            if (imageAnchor != null) return imageAnchor;
         }
         return text;
+    }
+
+    private static RectD[] ReadCovers(Document document,Func<bool> valid,bool refresh,IReadOnlyList<CodyDrawingTarget.Reading> targets,bool allowDiscovery,Func<bool> discoveryValid)
+    {
+        if(!(document.Firefox||document.Browser)||document.Viewport is not {} viewport)return [];
+        if(document.CoverViewport is {} prior&&(prior.Width!=viewport.Width||prior.Height!=viewport.Height))document.CoversCaptured=false;
+        if(!allowDiscovery)document.CoversDirty=true;
+        bool retry=refresh&&document.CoversDirty&&Environment.TickCount64>=document.NextCoverDiscovery;
+        bool due=Environment.TickCount64>=document.NextCoverDiscovery;
+        bool nearTop=targets.Any(target=>target.Bounds is {} box&&box.Y<viewport.Y+viewport.Height*.25);
+        bool nearBottom=targets.Any(target=>target.Bounds is {} box&&box.Bottom>viewport.Bottom-viewport.Height*.25);
+        // Hit tests can synchronously walk hundreds of remote browser nodes.
+        // Keep them out of motion samples; retained header locations still
+        // refresh, and discovery resumes after the measured content settles.
+        bool findTop=allowDiscovery&&due&&(!document.CoversCaptured||retry&&nearTop&&(document.TopCover==null||document.TopCover.Excluded||!document.TopCover.OnEdge));
+        bool findBottom=allowDiscovery&&due&&(!document.CoversCaptured||retry&&nearBottom&&(document.BottomCover==null||document.BottomCover.Excluded||!document.BottomCover.OnEdge));
+        if(findTop||findBottom)
+        {
+            bool MayDiscover()=>valid()&&(discoveryValid?.Invoke()??true);
+            var top=findTop?FindCover(document.Element,viewport,true,MayDiscover):null;
+            var bottom=findBottom&&MayDiscover()?FindCover(document.Element,viewport,false,MayDiscover):null;
+            if(MayDiscover())
+            {
+                if(findTop)document.TopCover=top==null?null:new EdgeCover(top,true);
+                if(findBottom)document.BottomCover=bottom==null?null:new EdgeCover(bottom,false);
+                document.NextCoverDiscovery=Environment.TickCount64+500;
+                document.CoverDiscoveries++;
+                document.CoversDirty=false;
+            }
+            else
+            {
+                document.NextCoverDiscovery=Environment.TickCount64+1000;
+                findTop=findBottom=false;
+            }
+        }
+        // Retain nodes, but refresh their rectangles with the bounded context
+        // check. Amazon's navigation scrolls away; its old rectangle must not
+        // remain an invisible exclusion strip after the header has gone.
+        if(document.CoverViewport==null||refresh||findTop||findBottom||Environment.TickCount64>=document.NextCoverRead)
+        {
+            var boxes=new List<RectD>();
+            var reference=targets.FirstOrDefault(target=>target.Anchor?.Legacy!=null&&target.Bounds!=null);
+            int boundCount=targets.Count(target=>target.Anchor?.Legacy!=null);
+            foreach(var item in new[]{document.TopCover,document.BottomCover})
+            {
+                if(item==null||reference==null||!valid())continue;
+                try
+                {
+                    if(item.TargetId!=reference.Id||item.TargetCount!=boundCount)
+                    {
+                        item.TargetId=reference.Id;item.TargetCount=boundCount;
+                        // A carousel containing the circled image is its own
+                        // content, never an occluding header above that image.
+                        item.Excluded=targets.Any(target=>target.Anchor?.Legacy is {} legacy&&Within(legacy.Element,item.Node,valid));
+                    }
+                    if(item.Excluded)continue;
+                    item.OnEdge=false;
+                    if(!item.Node.Visible)continue;
+                    if(item.Node.Bounds is not {} box)continue;
+                    item.OnEdge=item.Top?box.Y<=viewport.Y+2&&box.Bottom>viewport.Y:box.Bottom>=viewport.Bottom-2&&box.Y<viewport.Bottom;
+                    if(item.OnEdge&&
+                       CodyDrawingGeometry.Intersection(box,viewport) is {} clipped)boxes.Add(clipped);
+                }
+                catch(COMException) { }
+            }
+            document.Covers=boxes.ToArray();
+            document.CoverViewport=viewport;
+            document.NextCoverRead=Environment.TickCount64+PageValidationIntervalMs;
+            document.CoversCaptured=valid()&&(document.CoversCaptured||findTop||findBottom);
+        }
+        if(document.CoverViewport is not {} basis)return [];
+        return document.Covers.Select(box=>new RectD(box.X+viewport.X-basis.X,box.Y+viewport.Y-basis.Y,box.Width,box.Height)).ToArray();
+    }
+
+    private static Node FindCover(Node document,RectD viewport,bool top,Func<bool> valid)
+    {
+        // Discover edge containers once; only context checks refresh geometry.
+        // Repeated accHitTest calls synchronize Gecko's APZ/main thread and
+        // can stall actual wheel scrolling even when scripted scrolling is fine.
+        Node cover=null;
+        try
+        {
+            var point=new PointD(viewport.X+viewport.Width/2,top?viewport.Y+1:viewport.Bottom-1);
+            int depth=0;
+            for(var node=document.Hit(point,valid,firstMatch:true);node!=null&&depth++<64&&valid()&&!Same(node,document);node=node.Parent)
+            {
+                if(node.Visible&&node.Bounds is {} box&&box.Width>=viewport.Width*.65&&box.Height<viewport.Height*.5&&box.Contains(point))cover=node;
+            }
+        }
+        catch(COMException) { }
+        return cover;
     }
 
     // Gecko can report a placeholder document or its own chrome before the
@@ -276,7 +464,29 @@ internal static class CodyDrawingLegacyTarget
     // can establish or invalidate a Firefox drawing anchor.
     private static Node ReadActiveFirefoxDocument(Document document, RectD viewport, Func<bool> valid)
     {
+        // Gecko's immediate page container exposes the current content child.
+        // Check that small live branch before walking focus/browser chrome.
+        // A replacement child must still match the retained document identity.
+        try
+        {
+            var parent=document.ContentParent??=document.Element.Parent;
+            if(parent!=null&&parent.Visible)
+            {
+                Node active=null;bool ambiguous=false;int remaining=32;
+                foreach(var child in parent.Children())
+                {
+                    if(remaining--<=0||!valid()){ambiguous=true;break;}
+                    if(!IsFirefoxPage(child)||child.Bounds is not {} bounds||
+                        CodyDrawingGeometry.Intersection(bounds,viewport)==null)continue;
+                    if(active!=null){ambiguous=true;break;}
+                    active=child;
+                }
+                if(!ambiguous&&active!=null)return active;
+            }
+        }
+        catch(COMException) { }
         if (document.Window == 0) return ActiveFirefoxDocument(document.Root, viewport, valid);
+        if(ActiveFirefoxDocument(document.Root,viewport,valid) is {} retainedRootPage)return retainedRootPage;
         if (ActiveDocumentAt(document.Window, viewport, valid, IsFirefoxPage) is { } current) return current;
         Guid iid = typeof(Accessible).GUID;
         return AccessibleObjectFromWindow(document.Window, 0xFFFFFFFC, ref iid, out var root) >= 0 && root != null
@@ -286,11 +496,13 @@ internal static class CodyDrawingLegacyTarget
 
     private static Node ActiveFirefoxDocument(Node root, RectD viewport, Func<bool> valid)
     {
-        if (DocumentAt(root, viewport, valid, IsFirefoxPage) is { } hit) return hit;
+        var focused=root.Focused(valid);
+        for(int depth=0;focused!=null&&depth<40&&valid();depth++,focused=focused.Parent)
+            if(IsFirefoxPage(focused)&&focused.Bounds is {} box&&CodyDrawingGeometry.Intersection(box,viewport)!=null)return focused;
         var point = new PointD(viewport.X + viewport.Width / 2, viewport.Y + viewport.Height / 2);
         int budget = 140;
         return Find(root, node => IsFirefoxPage(node) && node.Bounds is { } bounds && bounds.Contains(point),
-            ref budget, valid);
+            ref budget, valid) ?? DocumentAt(root, viewport, valid, IsFirefoxPage);
     }
 
     private static bool IsFirefoxPage(Node node) => node.Role == 15 && node.Visible &&
@@ -352,6 +564,7 @@ internal static class CodyDrawingLegacyTarget
         if (budget-- <= 0 || depth > 24 || !valid()) return null;
         try
         {
+            if(!root.Visible)return null;
             if (matches(root)) return root;
             foreach (var child in root.Children())
             {

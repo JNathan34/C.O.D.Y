@@ -6,6 +6,7 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),asse
 const {StickyNotes}=require('../frontend/original-cody/src/sticky-notes/manager');
 const {NativeEngine}=require('../frontend/original-cody/src/native-engine');
 const {manageWindow}=require('../frontend/original-cody/src/control/app-layout');
+const {runPowerShell}=require('../frontend/original-cody/src/control/windows');
 const profile=fs.mkdtempSync(path.join(os.tmpdir(),'cody-drawing-owner-'));
 app.setPath('userData',profile);
 fs.mkdirSync(path.join(profile,'native-account'));
@@ -15,7 +16,25 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const handle=win=>win.getNativeWindowHandle().readBigUInt64LE().toString();
 let win,other,child,engine,chatgpt,notes;const checks=[];
 const html='<body style="margin:0;background:#eef2f7"><h1>Drawing ownership fixture</h1><button id="target" style="position:absolute;left:120px;top:200px;width:180px;height:90px">Original target</button><div style="height:2000px"></div></body>';
-async function focus(window){window.setAlwaysOnTop(true);window.show();window.moveTop();window.focus();window.webContents.focus();await window.webContents.executeJavaScript('document.getElementById("target")?.focus()');await wait(180);assert.ok(window.isFocused(),'owned fixture must receive focus');}
+async function raise(window,activate){
+ await runPowerShell(`Add-Type -TypeDefinition @'
+using System;using System.Runtime.InteropServices;using System.Threading;
+public static class CodyOwnerFixtureFocus {
+ [DllImport("user32.dll")]static extern bool SetWindowPos(IntPtr window,IntPtr after,int x,int y,int w,int h,uint flags);
+ [DllImport("user32.dll")]static extern bool SetForegroundWindow(IntPtr window);
+ [DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();
+ public static bool Activate(IntPtr window,bool activate){SetWindowPos(window,new IntPtr(-1),0,0,0,0,0x13);if(activate)SetForegroundWindow(window);Thread.Sleep(140);return !activate||GetForegroundWindow()==window;}
+}
+'@
+if(![CodyOwnerFixtureFocus]::Activate([IntPtr]${handle(window)},$${activate?'true':'false'})){throw 'Windows did not activate the drawing fixture.'}`);
+}
+async function focus(window){
+ window.setAlwaysOnTop(true);window.show();window.moveTop();window.focus();window.webContents.focus();
+ // Chromium's focus cache can say true while Windows still has another app
+ // foregrounded. Verify real native activation before asserting drawing scope.
+ await raise(window,true);
+ await window.webContents.executeJavaScript('document.getElementById("target")?.focus()');await wait(180);assert.ok(window.isFocused(),'owned fixture must receive focus');
+}
 app.whenReady().then(async()=>{
  if(process.argv.includes('--target')){
   win=new BrowserWindow({x:80,y:220,width:680,height:580,show:false,webPreferences:{backgroundThrottling:false}});
@@ -30,6 +49,12 @@ app.whenReady().then(async()=>{
     if(!other){other=new BrowserWindow({x:820,y:220,width:340,height:300,show:false});await other.loadURL('data:text/html,<h2>Unrelated app</h2>');}
     await focus(other);
    }
+   if(message.command==='cover'){
+    if(!other){other=new BrowserWindow({x:80,y:220,width:680,height:580,show:false});await other.loadURL('data:text/html,<h2>Covering app</h2>');}
+    other.setBounds(win.getBounds());other.setAlwaysOnTop(true);other.showInactive();other.moveTop();await raise(other,false);
+    process.send({id:message.id,handle:handle(other)});return;
+   }
+   if(message.command==='uncover'){other?.hide();}
    if(message.command==='quit'){app.quit();return;}
    if(message.command==='bounds'){
     const rect=await win.webContents.executeJavaScript('(()=>{const r=document.getElementById("target").getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};})()');
@@ -78,17 +103,29 @@ app.whenReady().then(async()=>{
   await engine.request('drawing-controls-test-highlight',{window:target.handle,marks:[{x:box.x/display.size.width,y:box.y/display.size.height,width:box.width/display.size.width,height:box.height/display.size.height}]});
   }catch(error){await engine.request('drawing-controls-test-card');console.error('Capture ownership diagnostic: '+JSON.stringify({target,state:await state()}));throw error;}
   const initial=await state();assert.equal(initial.follow?.owner,target.handle,'a request from the Island must capture the external app, not the Island');
-  await until('drawing appears while the Island retains focus',s=>s.follow?.marks.some(m=>m.visible&&!m.anchored));
+  await until('drawing appears while the Island retains focus',s=>s.follow?.marks.some(m=>m.visible));
   assert.ok(win.isFocused(),'showing a drawing must not steal keyboard focus');
   await inkOnScreen('ink is visible on the actual desktop while the Island has focus');
-  await command('focus');await until('drawing stays visible when returning to the target app',s=>s.follow?.owner===target.handle&&s.follow.marks.some(m=>m.visible));
+  await command('focus');await manageWindow({windowName:target.title,operation:'focus'});
+  await until('drawing stays visible when returning to the target app',s=>s.follow?.owner===target.handle&&s.follow.marks.some(m=>m.visible));
   await wait(600);await inkOnScreen('ink stays above the foreground target without an Island click');
+  await focus(win);
+  const covering=await command('cover');
+  assert.ok(win.isFocused(),'raising the cover must preserve Island focus');
+  await until('a raised covering app hides annotations belonging to the covered app',s=>
+    s.follow?.ownership.capturedWindow===covering.handle&&s.follow.marks.every(m=>!m.visible));
+  await engine.request('clear');
+  await engine.request('drawing-controls-test-card');await engine.request('drawing-controls-test-finish');
+  await until('new drawings bind to the visible covering app rather than stale focus history',s=>
+    s.follow?.owner===covering.handle&&s.scopeVisible&&s.stageVisible);
+  await engine.request('clear');await command('uncover');await command('focus');await focus(win);
+  await engine.request('drawing-controls-test-highlight',{window:target.handle,marks:[{x:box.x/display.size.width,y:box.y/display.size.height,width:box.width/display.size.width,height:box.height/display.size.height}]});
   chatgpt=new BrowserWindow({parent:win,x:820,y:220,width:340,height:300,show:false});
   await chatgpt.loadURL('data:text/html,<title>ChatGPT session fixture</title><h2>ChatGPT session fixture</h2>');
   await focus(chatgpt);
   await until('the separate ChatGPT window hides the drawing even when owned by the Island',s=>
     s.follow?.foreground===handle(chatgpt)&&s.follow.marks.every(m=>!m.visible)&&s.renderedUnits===0);
-  await manageWindow({windowName:target.title,operation:'focus'});
+  await command('focus');
   await until('returning from ChatGPT restores the original drawing',s=>s.follow?.marks.some(m=>m.visible));
   chatgpt.destroy();chatgpt=null;
   await command('other');

@@ -7,7 +7,7 @@ const {randomUUID}=require('node:crypto');
 const fs=require('node:fs');
 const {nativeLayout}=require('./native-layout');
 class NativeEngine extends EventEmitter {
-  constructor(){super();this.pending=new Map();this.connected=false;this.status={signedIn:false,state:'Starting'};}
+  constructor({runtimeDirectory}={}){super();this.runtimeDirectory=runtimeDirectory;this.pending=new Map();this.connected=false;this.status={signedIn:false,state:'Starting'};}
   async start(){
     if(this.closed)throw Error('C.O.D.Y. is shutting down.');
     if(this.connected)return this;
@@ -19,6 +19,7 @@ class NativeEngine extends EventEmitter {
   async startEngine(){
       const {app}=require('electron');
       const layout=nativeLayout({packaged:app.isPackaged,resourcesPath:process.resourcesPath,userData:app.getPath('userData')});
+      if(this.runtimeDirectory){layout.directory=path.resolve(this.runtimeDirectory);layout.executable=path.join(layout.directory,'CODYEngine.exe');}
       this.pipeName=layout.pipeName;
       try{await this.connect();return this;}catch{}
       if(!fs.existsSync(layout.executable))throw Error('C.O.D.Y.’s bundled engine files are missing. Reinstall the complete C.O.D.Y. package.');

@@ -6,13 +6,51 @@ const os = require('node:os');
 const path = require('node:path');
 const {createHash}=require('node:crypto');
 const { NativeEngine } = require('../frontend/original-cody/src/native-engine');
+const {runPowerShell}=require('../frontend/original-cody/src/control/windows');
+app.commandLine.appendSwitch('force-renderer-accessibility');
 
-app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'cody-drawing-follow-')));
+const profile=fs.mkdtempSync(path.join(os.tmpdir(), 'cody-drawing-follow-'));
+app.setPath('userData',profile);
+// Geometry checks do not depend on audio devices or pen sound playback.
+fs.mkdirSync(path.join(profile,'native-account'));
+fs.writeFileSync(path.join(profile,'native-account','settings.json'),JSON.stringify({drawing_sounds_enabled:false}));
 app.on('window-all-closed', () => {});
-const engine = new NativeEngine();
+const engine = new NativeEngine({runtimeDirectory:process.env.CODY_TEST_RUNTIME});
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 let firstFocus = true;
 const passedChecks=[];
+
+async function clickFixture(window,x,y){
+  const hwnd=window.getNativeWindowHandle().readBigUInt64LE().toString();
+  // Exercise the real Windows input watcher, not the test-only Press endpoint.
+  // Refuse input if another window has taken focus or covers the fixture point.
+  await runPowerShell(`Add-Type -TypeDefinition @'
+using System;using System.Runtime.InteropServices;using System.Threading;
+public static class CodyDrawingClickFixture {
+ [StructLayout(LayoutKind.Sequential)]struct Point {public int X,Y;}
+ [StructLayout(LayoutKind.Sequential)]struct Mouse {public int X,Y;public uint Data,Flags,Time;public UIntPtr Extra;}
+ [StructLayout(LayoutKind.Sequential)]struct Input {public uint Type;public Mouse Mouse;}
+ [DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")]static extern IntPtr WindowFromPoint(Point point);
+ [DllImport("user32.dll")]static extern IntPtr GetAncestor(IntPtr window,uint kind);
+ [DllImport("user32.dll")]static extern bool GetCursorPos(out Point point);
+ [DllImport("user32.dll")]static extern bool SetCursorPos(int x,int y);
+ [DllImport("user32.dll")]static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+ [DllImport("user32.dll")]static extern uint SendInput(uint count,Input[] inputs,int size);
+ public static void Click(IntPtr window,int x,int y){
+  var dpi=SetThreadDpiAwarenessContext(new IntPtr(-4));Point previous;GetCursorPos(out previous);
+  try{
+   if(GetForegroundWindow()!=window||GetAncestor(WindowFromPoint(new Point{X=x,Y=y}),2)!=window)throw new Exception("Fixture click target is covered or inactive");
+   SetCursorPos(x,y);Thread.Sleep(40);
+   var inputs=new[]{new Input{Mouse=new Mouse{Flags=2}},new Input{Mouse=new Mouse{Flags=4}}};
+   if(SendInput(2,inputs,Marshal.SizeOf(typeof(Input)))!=2)throw new Exception("Windows refused fixture click");
+   Thread.Sleep(100);
+  }finally{SetCursorPos(previous.X,previous.Y);SetThreadDpiAwarenessContext(dpi);}
+ }
+}
+'@
+[CodyDrawingClickFixture]::Click([IntPtr]${hwnd},${Math.round(x)},${Math.round(y)})`);
+}
 
 async function focusFixture(window) {
   window.setAlwaysOnTop(true);
@@ -20,6 +58,7 @@ async function focusFixture(window) {
   window.moveTop();
   window.focus();
   window.webContents.focus();
+  if(!process.env.CODY_DRAWING_FIXTURE_MANUAL)await require('./focus-drawing-fixture.cjs')(window);
   if (process.env.CODY_DRAWING_FIXTURE_MANUAL) {
     console.log('Focus fixture window: ' + window.getTitle());
     if (firstFocus) await wait(20000);
@@ -146,6 +185,21 @@ app.whenReady().then(async () => {
       return { ...start, width: box.width * primary.scaleFactor, height: box.height * primary.scaleFactor };
     });
     await focusFixture(page);
+    const measureFrames = () => page.webContents.executeJavaScript(`new Promise(resolve=>{
+      const intervals=[];let start,previous,handle;
+      const timeout=setTimeout(()=>{cancelAnimationFrame(handle);resolve({fps:null,frames:intervals.length,unavailable:'Chromium did not deliver frames while occluded'});},5000);
+      function frame(now){
+        if(start===undefined)start=now;
+        if(previous!==undefined)intervals.push(now-previous);
+        previous=now;
+        if(now-start<2000){handle=requestAnimationFrame(frame);return;}
+        clearTimeout(timeout);
+        resolve({fps:intervals.length*1000/(now-start),frames:intervals.length});
+      }
+      handle=requestAnimationFrame(frame);
+    })`);
+    const baselineFrames = await measureFrames();
+    await focusFixture(page);
     await request('drawing-controls-test-highlight', { window:pageHandle, marks: physical.map(box => ({
       x: (box.x - monitor.x) / area.width, y: (box.y - monitor.y) / area.height,
       width: box.width / area.width, height: box.height / area.height,
@@ -160,6 +214,14 @@ app.whenReady().then(async () => {
     await until('the Clear control appears with the real drawing',(_,state)=>state.clearVisible);
     assert.equal((await request('drawing-controls-test-continuation')).allowed,true,
       'an unchanged view can continue its existing drawing');
+    await wait(600);
+    const inkFrames = await measureFrames();
+    const idleStart = (await request('drawing-controls-state')).follow.sampleCount;
+    await wait(2000);
+    const idleReads = (await request('drawing-controls-state')).follow.sampleCount-idleStart;
+    assert.ok(idleReads<=10, `settled ink must stop frame-rate accessibility polling; got ${idleReads} reads in two seconds`);
+    console.log('PASS: settled ink provider reads:',idleReads,'baseline frames:',baselineFrames,'ink frames:',inkFrames);
+    passedChecks.push('settled ink uses at most four provider reads per second (with scheduling tolerance)');
 
     const duringScroll=[];
     const scrollErrors=[],providerTimes=[],actualPositions=new Set();
@@ -202,6 +264,36 @@ app.whenReady().then(async () => {
     assert.equal((await request('drawing-controls-test-continuation')).allowed,false,
       'a fresh request after scrolling uses a new capture basis while old ink is retained');
 
+    // Let the browser animate independently of the test's IPC/sample cadence.
+    await page.webContents.executeJavaScript(`(()=>{
+      const start=performance.now();window.__codyScrolling=true;
+      function step(now){if(now-start>1800){window.__codyScrolling=false;return;}
+        scrollTo(0,70+35*Math.sin((now-start)/220));requestAnimationFrame(step);}
+      requestAnimationFrame(step);
+    })()`);
+    const animatedErrors=[],animatedTiming=[];let animatedMissing=0;
+    const animatedStart=Date.now();
+    while(Date.now()-animatedStart<1900){
+      const before=await page.webContents.executeJavaScript('scrollY');
+      const state=await request('drawing-controls-state');
+      const after=await page.webContents.executeJavaScript('scrollY');
+      if(state.renderedUnits<3||state.follow.marks.some(mark=>!mark.visible))animatedMissing++;
+      const lo=Math.min(before,after)*primary.scaleFactor,hi=Math.max(before,after)*primary.scaleFactor;
+      animatedErrors.push(Math.max(...state.follow.marks.map(mark=>Math.max(0,lo+mark.y,-mark.y-hi))));
+      animatedTiming.push({ms:Date.now()-animatedStart,before,after,offset:state.follow.marks[0]?.y,
+        error:animatedErrors.at(-1),age:state.follow.lastReadAgeMs,provider:state.follow.providerReadMs,
+        fast:state.follow.fastSampling,next:state.follow.nextReadInMs,reading:state.follow.sampling,events:state.follow.eventUpdates});
+      await wait(8);
+    }
+    assert.equal(animatedMissing,0,'browser animation keeps native ink visible on every sample');
+    const animatedMean=animatedErrors.reduce((a,b)=>a+b,0)/animatedErrors.length;
+    fs.writeFileSync(path.resolve(__dirname,'../reports/drawing-scroll-timing.json'),JSON.stringify(animatedTiming,null,2));
+    assert.ok(animatedMean<15,`independent browser animation stays within 15 physical pixels on average (measured ${animatedMean.toFixed(2)})`);
+    console.log('PASS: independent animation samples:',animatedErrors.length,'mean error px:',animatedMean.toFixed(2),'missing ink:',animatedMissing);
+    passedChecks.push('independently animated scrolling keeps ink visible and tracks within 15 physical pixels');
+    await page.webContents.executeJavaScript('scrollTo(0,0)');
+    await until('animated scrolling returns to the original geometry',marks=>marks.every(mark=>mark.visible&&Math.abs(mark.y)<4));
+
     for (const position of [120,30,100,0,50,95]) {
       await page.webContents.executeJavaScript(`scrollTo(0,${position})`);
       await request('drawing-controls-test-screen-change',{reason:'scroll'});
@@ -235,11 +327,26 @@ app.whenReady().then(async () => {
       }
       assert.equal(pressed, true, 'the mouse press reached the page through the overlay');
     } else {
-      await press(0);
+      await page.webContents.executeJavaScript('scrollTo(0,800)');
+      await request('drawing-controls-test-screen-change',{reason:'scroll'});
+      await until('all three targets hide when scrolled offscreen before clicking',marks=>marks.length===3&&marks.every(mark=>!mark.visible));
+      await page.webContents.executeJavaScript('scrollTo(0,95)');
+      await request('drawing-controls-test-screen-change',{reason:'scroll'});
+      await until('scrolling back restores the original button before clicking',marks=>marks.length===3&&marks.every(aligned));
+      const box=physical[0];
+      await clickFixture(page,box.x+box.width/2,box.y+box.height/2-95*primary.scaleFactor);
+      assert.equal(await page.webContents.executeJavaScript("document.querySelector('input').checked"),true,
+        'the real click reaches and activates the circled control through the overlay');
     }
     await wait(500);
     await until('only the selected control is dismissed', marks =>
       marks.length === 2 && marks.every(mark => mark.id !== shifted[0].id && aligned(mark)));
+    await page.webContents.executeJavaScript('scrollTo(0,0)');
+    await request('drawing-controls-test-screen-change',{reason:'scroll'});
+    await until('a clicked button highlight cannot return after scrolling back',marks=>marks.length===2&&marks.every(mark=>mark.id!==shifted[0].id&&mark.visible));
+    await page.webContents.executeJavaScript('scrollTo(0,95)');
+    await request('drawing-controls-test-screen-change',{reason:'scroll'});
+    await until('remaining marks still follow after selective click dismissal',marks=>marks.length===2&&marks.every(aligned));
 
     other = new BrowserWindow({ width: 340, height: 260, show: false });
     await other.loadURL('data:text/html,<title>Other drawing test window</title>');
@@ -250,6 +357,9 @@ app.whenReady().then(async () => {
     await focusFixture(page);
     await until('marks restore in the original window', marks =>
       marks.length === 2 && marks.every(mark => mark.visible));
+    const eventUpdates=(await request('drawing-controls-state')).follow.eventUpdates;
+    assert.ok(eventUpdates>0,'real foreground changes reach the native drawing event watcher');
+    passedChecks.push('native focus events wake the drawing tracker');
 
     page.minimize();
     await until('minimising hides drawings without removing their IDs',marks=>
@@ -315,21 +425,49 @@ app.whenReady().then(async () => {
     await wait(400);
     await until('cleared drawings do not return after scroll and restore',(_,state)=>
       !state.showing&&state.renderedUnits===0&&!state.clearVisible);
+    await page.loadURL('data:text/html,'+encodeURIComponent('<title>Nested scroll test</title><body style="margin:0;background:white;min-height:1600px"></body>'));
+    await focusFixture(page);
+    await page.webContents.executeJavaScript(`(()=>{
+      const pane=document.createElement('div');pane.id='nested-scroll';
+      pane.style='position:fixed;left:40px;top:80px;width:500px;height:320px;overflow:auto;background:white;z-index:99';
+      pane.innerHTML='<div style="height:1200px;padding-top:150px"><button id="nested-target" style="margin:0;width:380px;height:70px">Nested scroll target</button></div>';
+      document.body.append(pane);document.getElementById('nested-target').focus();
+    })()`);
+    const nestedBox=await page.webContents.executeJavaScript(`(()=>{const r=document.getElementById('nested-target').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};})()`);
+    const nestedOrigin=page.getContentBounds();
+    const nestedPoint=screen.dipToScreenPoint({x:Math.round(nestedOrigin.x+nestedBox.x),y:Math.round(nestedOrigin.y+nestedBox.y)});
+    await request('drawing-controls-test-highlight',{window:pageHandle,marks:[{
+      x:(nestedPoint.x-monitor.x)/area.width,y:(nestedPoint.y-monitor.y)/area.height,
+      width:nestedBox.width*primary.scaleFactor/area.width,height:nestedBox.height*primary.scaleFactor/area.height,
+    }]});fixture=true;
+    await until('a nested scroll-pane control receives its own anchor',marks=>marks.length===1&&marks[0].anchored&&marks[0].visible);
+    await page.webContents.executeJavaScript("document.getElementById('nested-scroll').scrollTop=80");
+    await request('drawing-controls-test-screen-change',{reason:'scroll'});
+    await until('nested scrolling moves ink without scrolling the outer page',marks=>marks.length===1&&marks[0].visible&&Math.abs(marks[0].y+80*primary.scaleFactor)<4);
+    assert.equal(await page.webContents.executeJavaScript('scrollY'),0);
+    await page.webContents.executeJavaScript("document.getElementById('nested-scroll').scrollTop=0");
+    await until('nested scrolling back restores exact ink geometry',marks=>marks[0]?.visible&&Math.abs(marks[0].y)<4);
+    await request('model-zoom-demo-clear');fixture=false;
+    await page.webContents.executeJavaScript("document.getElementById('nested-scroll').remove()");
     await verifyUnanchoredInk();
     const report={testedAt:new Date().toISOString(),mode:'owned Electron page with real native engine',
-      displayScale:primary.scaleFactor,realPointerClick:!!process.env.CODY_DRAWING_FIXTURE_REAL_CLICK,
+      eventDrivenUpdates:eventUpdates,
+      stationaryInk:{baselineFrames,inkFrames,providerReadsInTwoSeconds:idleReads},
+      displayScale:primary.scaleFactor,realPointerClick:true,
       continuousScroll:{samples:duringScroll.length,distinctPositions:positions.size,
         hiddenFrames:duringScroll.filter(marks=>marks?.length!==3||!marks.every(mark=>mark.visible)).length,
         missingRenderedInkFrames:missingInk,
         missingClearFrames:missingClear,meanMaxTargetErrorPhysicalPixels:scrollErrors.reduce((sum,n)=>sum+n,0)/scrollErrors.length,
-        maxProviderMilliseconds:Math.max(...providerTimes)},checks:passedChecks,
-      engineSha256:createHash('sha256').update(fs.readFileSync(path.resolve(__dirname,'../run/current/HeyClicky.dll'))).digest('hex'),
-      runtimeSha256:createHash('sha256').update(fs.readFileSync(path.resolve(__dirname,'../run/current/Assets/Engine/clicky-draw-engine.js'))).digest('hex'),
-      notCovered:['installed Firefox acceptance','Word scrolling','multiple monitors and 100%/150% DPI']};
+        maxProviderMilliseconds:Math.max(...providerTimes)},
+      animatedScroll:{samples:animatedErrors.length,missingInkFrames:animatedMissing,meanErrorPhysicalPixels:animatedMean},checks:passedChecks,
+      engineSha256:createHash('sha256').update(fs.readFileSync(path.resolve(process.env.CODY_TEST_RUNTIME||path.resolve(__dirname,'../run/current'),'HeyClicky.dll'))).digest('hex'),
+      runtimeSha256:createHash('sha256').update(fs.readFileSync(path.resolve(process.env.CODY_TEST_RUNTIME||path.resolve(__dirname,'../run/current'),'Assets/Engine/clicky-draw-engine.js'))).digest('hex'),
+      notCovered:['Firefox and Explorer (validated by separate real-app fixtures)','Word/PDF scrolling','multiple monitors and 100%/150% DPI']};
     fs.writeFileSync(path.resolve(__dirname,'../reports/drawing-follow-validation.json'),JSON.stringify(report,null,2));
     console.log('PASS: independent native tracking, scroll, selective dismissal, window switching and content replacement.');
   } catch (error) {
     console.error(error);
+    fs.writeFileSync(path.resolve(__dirname,'../reports/drawing-follow-validation.json'),JSON.stringify({testedAt:new Date().toISOString(),passed:false,error:error.stack,checks:passedChecks},null,2));
     app.exitCode = 1;
   } finally {
     if (fixture) await request('model-zoom-demo-clear').catch(() => {});

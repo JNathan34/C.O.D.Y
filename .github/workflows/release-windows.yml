@@ -87,6 +87,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Native drawing checks failed" }
           dotnet run --project tools/drawing-target-tests/DrawingTargetTests.csproj -c Release
           if ($LASTEXITCODE -ne 0) { throw "Drawing target checks failed" }
+          dotnet run --project tools/drawing-sampling-tests/DrawingSamplingTests.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { throw "Drawing pacing checks failed" }
+          dotnet run --project tools/wake-phrase-tests/WakePhraseTests.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { throw "Wake phrase checks failed" }
+          dotnet run --project tools/drawing-wheel-patch/DrawingWheelPatch.csproj -c Release -- --self-test
+          if ($LASTEXITCODE -ne 0) { throw "Wheel decoding checks failed" }
+          dotnet run --project tools/text-target-tests/TextTargets.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { throw "Text destination checks failed" }
 
       - name: Restore verified native build inputs
         shell: pwsh

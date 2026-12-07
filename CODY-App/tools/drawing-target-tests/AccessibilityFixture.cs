@@ -2,6 +2,12 @@ using System.Drawing;
 using HeyClicky;
 namespace HeyClicky { internal static class Log { internal static void Warn(string area, string message) {} } }
 namespace HeyClicky.App.Cody {
+internal sealed class CodyExplorerContext {
+ internal static string CurrentLocation="C:\\fixture";
+ internal string Location {get;}=CurrentLocation;
+ internal static CodyExplorerContext Capture(nint window)=>new();
+ internal string Read()=>CurrentLocation;
+}
 
 // A retained accessibility tree with a separate desktop overlay hit target.
 // The production target code is linked unchanged into this test executable.

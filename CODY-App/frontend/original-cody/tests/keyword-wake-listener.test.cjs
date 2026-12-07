@@ -10,6 +10,29 @@ function fixture({streaming=false}={}){let now=10000,reason=null,captureReason=n
  return {listener,calls,children,start:async()=>{listener.configure(prefs);listener.receive({type:'ready',streamingCapture:streaming});await flush();},advance:n=>now+=n,block:value=>{reason=value;listener.update();},captureBlock:value=>{captureReason=value;listener.update();},wake:()=>listener.receive({type:'wake',phrase:'hey cody',epoch:listener.epoch}),audio:(pcm,epoch=listener.epoch)=>listener.receive({type:'audio',pcm,epoch})};
 }
 test('wake addresses are removed without changing the actual request',()=>{for(const s of ['Hey Cody, what is the time?','OK Cody what is the time?','Okay, Cody: what is the time?','Cody what is the time?','Hey C.O.D.Y., what is the time?','HeyCody what is the time?'])assert.equal(stripWakeText(s),'what is the time?');assert.equal(stripWakeText('tell Cody the time'),'tell Cody the time');assert.equal(stripWakeText('Hey Cody'),'');});
+
+test('wake diagnostics report the acknowledged microphone without exposing standby audio',async()=>{
+ const f=fixture();await f.start();
+ f.listener.receive({type:'state',mode:'listening',epoch:f.listener.epoch-1,microphone:'Stale device'});
+ assert.equal(f.listener.snapshot().microphone,null);
+ f.listener.receive({type:'state',mode:'listening',epoch:f.listener.epoch,microphone:'USB microphone',audioPrefix:'PRIVATE'});
+ assert.equal(f.listener.snapshot().microphone,'USB microphone');
+ assert.ok(!JSON.stringify(f.listener.snapshot()).includes('PRIVATE'));
+ f.listener.stop();assert.equal(f.listener.snapshot().microphone,null);f.listener.close();
+});
+
+test('a relaxed wake address is stripped without dropping command words',()=>{
+ for(const text of ['Ay Cody, what is the time?','Ey Codey what is the time?'])assert.equal(stripWakeText(text),'what is the time?');
+ assert.equal(stripWakeText('say hey Cody'),'say hey Cody');
+});
+
+test('a stalled native microphone leaves standby and schedules a fresh listener',async()=>{
+ const f=fixture();await f.start();const child=f.children[0];
+ f.listener.receive({type:'error',message:'Wake microphone stopped delivering audio. Reconnecting the wake listener.'});
+ assert.equal(child.killed,true);assert.equal(f.listener.mode,'error');
+ assert.equal(f.listener.ready,false);assert.ok(f.listener.retry);assert.deepEqual(f.calls,[]);
+ f.listener.close();
+});
 test('standby never begins a voice request from partial guesses or generic speech',async()=>{const f=fixture();await f.start();for(const type of ['activity','speech'])f.listener.receive({type,phrase:'hey cody',text:'Hey Cody',epoch:f.listener.epoch});assert.equal(f.listener.mode,'listening');assert.deepEqual(f.calls,[]);f.listener.close();});
 test('older wake helpers can still hand off their buffered speech',async()=>{const f=fixture();await f.start();f.wake();await flush();assert.equal(f.listener.capture,true);assert.equal(f.listener.mode,'armed');assert.deepEqual(f.calls.map(c=>c[0]),['begin','cue']);assert.deepEqual(f.calls[0][1],{wake:true,audioPrefix:'AAA='});assert.equal(f.listener.wire,'pause');f.listener.close();});
 test('streamed wake keeps the microphone open and forwards speech captured during startup in order',async()=>{

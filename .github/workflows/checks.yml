@@ -27,3 +27,7 @@ jobs:
           dotnet-version: '9.0.x'
       - run: dotnet run --project tools/drawing-controls-tests/DrawingControlsTests.csproj -c Release
       - run: dotnet run --project tools/drawing-target-tests/DrawingTargetTests.csproj -c Release
+      - run: dotnet run --project tools/drawing-sampling-tests/DrawingSamplingTests.csproj -c Release
+      - run: dotnet run --project tools/wake-phrase-tests/WakePhraseTests.csproj -c Release
+      - run: dotnet run --project tools/drawing-wheel-patch/DrawingWheelPatch.csproj -c Release -- --self-test
+      - run: dotnet run --project tools/text-target-tests/TextTargets.csproj -c Release

@@ -78,8 +78,17 @@ public sealed class PlatformDesktopActions : IDesktopActions
 		if (requireAutomatic && !CodyPermissions.Automatic)
 			return new("refused", "Use the normal Computer Use approval flow to type into this field.");
 		nint window = GetForegroundWindow();
-		var restored = await CodyProofread.RestoreFocusedField(cancellation:ct).ConfigureAwait(false);
-		if (restored != 0) window = restored;
+		if (CodyTextEntryIntent.Word(words))
+		{
+			var target = await CodyWordFocus.Activate(ct).ConfigureAwait(false);
+			if (target.Window == 0) return new("refused", target.Reason);
+			window = target.Window;
+		}
+		else
+		{
+			var restored = await CodyProofread.RestoreFocusedField(cancellation:ct).ConfigureAwait(false);
+			if (restored != 0) window = restored;
+		}
 		if (!CodyMonitorAccess.AllowsWindow(window)) return new("refused", CodyMonitorAccess.Blocked);
 		GetWindowThreadProcessId(window, out uint pid);
 		if (window == 0 || pid == 0) return new("refused", "no_focused_text_field");

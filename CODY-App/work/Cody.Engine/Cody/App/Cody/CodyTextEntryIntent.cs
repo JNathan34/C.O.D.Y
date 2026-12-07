@@ -5,6 +5,9 @@ namespace HeyClicky.App.Cody;
 
 internal static class CodyTextEntryIntent
 {
+    internal static bool Word(string? request) => !string.IsNullOrWhiteSpace(request) &&
+        Regex.IsMatch(Regex.Replace(request, "\"[^\"]*\"|“[^”]*”", ""), @"\b(?:in|into|inside|to|onto|on)\s+(?:(?:a|the|my|this|current|open|active)\s+)*(?:Microsoft\s+)?Word\b",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     internal static bool Paste(string? request) => Directive(request, @"paste|(?:press|use|hit)\s+(?:ctrl|control)\s*(?:\+|\s)\s*v");
     internal static bool Replace(string? request) => Directive(request, @"replace|overwrite|clear\s+(?:the\s+)?(?:field|box|text|selection)|(?:proof\s*read|spell\s*check|correct|fix|rewrite|rephrase|polish)\s+(?:(?:the|my|this|that|selected|highlighted)\s+)*(?:text|message|draft|field|box|selection|spelling|typos)\b|(?:proof\s*read|spell\s*check|rewrite|rephrase)\s+(?:this|that|it)\b");
     internal static bool Copy(string? request) => Directive(request, @"copy|cut|put\s+(?:it|this|that)\s+on\s+(?:the\s+)?clipboard");
