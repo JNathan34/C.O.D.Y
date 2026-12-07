@@ -472,9 +472,10 @@ function createIsland() {
     hasShadow:false,skipTaskbar:true,alwaysOnTop:true,autoHideMenuBar:true,show:false,
     webPreferences:{preload:path.join(__dirname,'preload.js'),contextIsolation:true,nodeIntegration:false,webgl:false,sandbox:true,backgroundThrottling:false,autoplayPolicy:'no-user-gesture-required'}
   });
-  // Exclude chat from desktop capture so the AI sees the app underneath,
-  // while the user can continue reading and typing in the visible chat.
-  islandWindow.setContentProtection(true);
+  // Keep the interface available to normal Windows screenshots and screen
+  // snipping. C.O.D.Y's own screenshot path hides this window briefly while
+  // it captures the desktop, so the assistant can still see the app beneath it.
+  islandWindow.setContentProtection(false);
   islandWindow.setAlwaysOnTop(true,'screen-saver');
   islandWindow.setVisibleOnAllWorkspaces(true,{visibleOnFullScreen:true});
   islandWindow.webContents.on('did-fail-load',(_event,code,reason,url)=>console.error('[C.O.D.Y.] Load error:',code,reason,url));

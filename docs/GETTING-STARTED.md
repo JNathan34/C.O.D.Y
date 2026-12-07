@@ -69,7 +69,7 @@ Use the browser setup card in the app to connect its extension. Browser actions 
 
 ## Screen capture
 
-Ask for a screenshot or start a screen recording. Pause, resume and stop controls appear in the island. Recordings are saved as MP4 files. The 0.15.1 duration fix applies to new recordings; older recordings with incorrect metadata are not automatically rewritten.
+Ask for a screenshot or start a screen recording. Pause, resume and stop controls appear in the island. The C.O.D.Y interface is available to normal Windows screenshots and Snipping Tool captures. When C.O.D.Y takes its own screenshot, it hides its window briefly so the underlying document remains visible to the assistant. Recordings are saved as MP4 files. The 0.15.1 duration fix applies to new recordings; older recordings with incorrect metadata are not automatically rewritten.
 
 ## Updates
 

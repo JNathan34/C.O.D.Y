@@ -37,3 +37,12 @@ test('duplicate starts do not create another recording and stop without video ne
 test('another renderer cannot inject recorded data',async()=>{
   const s=await fixture();try{await assert.rejects(s.handlers.get('screen-recorder-chunk')({sender:{},senderFrame:{}},{sequence:0,bytes:new ArrayBuffer(4)}),/Untrusted/);}finally{await s.cleanup();}
 });
+test('C.O.D.Y-initiated screenshots hide the visible interface only during capture',async()=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'cody-capture-ui-')),events=[];
+  const window={visible:true,isDestroyed:()=>false,isVisible(){return this.visible;},hide(){events.push('hide');this.visible=false;},showInactive(){events.push('show');this.visible=true;}};
+  const capture=new ScreenCapture({ipcMain:{handle(){},on(){}},pictures:root,getWindow:()=>window,nativeImage:{createFromBuffer:()=>({isEmpty:()=>false})}});
+  capture.source=async()=>({source:{id:'screen:0:0'},display:{size:{width:100,height:100},scaleFactor:1}});
+  capture.captureImage=async()=>Buffer.from('png');capture.validateSource=async()=>{};
+  try{const result=await capture.screenshot();assert.equal(path.extname(result.path),'.png');assert.deepEqual(events,['hide','show']);assert.equal(window.visible,true);}
+  finally{for(const name of await fs.readdir(root))await fs.unlink(path.join(root,name));await fs.rmdir(root);}
+});

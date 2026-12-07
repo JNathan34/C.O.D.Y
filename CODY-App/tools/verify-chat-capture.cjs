@@ -30,10 +30,9 @@ module.exports=async({win,island,capture,store})=>{
    return [bytes[offset+2],bytes[offset+1],bytes[offset]];
   };
   island.hide();const baseline=await pixel();island.show();
-  win.setContentProtection(false);const covered=await pixel();
-  win.setContentProtection(true);const through=await pixel();
+  win.setContentProtection(false);const visible=await pixel();
   const matches=rgb=>rgb.every((channel,index)=>Math.abs(channel-baseline[index])<5);
-  check('capture sees the same desktop pixels as hidden chat while chat stays visible',!matches(covered)&&matches(through)&&win.isVisible(),{baseline,covered,through});
+  check('Windows capture includes the visible C.O.D.Y interface',!matches(visible)&&win.isVisible(),{baseline,visible});
   await select('stay-open');await send();
   check('Keep chat open leaves the sent conversation visible',await evaluate(`document.body.classList.contains('panel-open')`));
   await select('minimise');
@@ -50,7 +49,7 @@ module.exports=async({win,island,capture,store})=>{
   check('minimised conversation can be reopened',await evaluate(`document.body.classList.contains('panel-open')&&document.querySelectorAll('#chat-messages .message').length>0`));
  }catch(error){results.push({name:'verification error',passed:false,error:error.stack});}
  finally{
-  win.setContentProtection(true);store.data.settings.voiceAutoSpeak=speak;
+  win.setContentProtection(false);store.data.settings.voiceAutoSpeak=speak;
   island.updatePreferences({chatAfterSend:previous.chatAfterSend});
   await fs.mkdir(path.resolve(__dirname,'../reports'),{recursive:true});
   await fs.writeFile(path.resolve(__dirname,'../reports/chat-capture-live.json'),JSON.stringify({passed:results.every(result=>result.passed),results},null,2));

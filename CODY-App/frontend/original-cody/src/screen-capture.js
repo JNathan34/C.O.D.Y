@@ -110,7 +110,11 @@ class ScreenCapture extends EventEmitter{
     await this.annotations?.serial;
     const selections=[];
     const capture=async()=>{
-      const window=this.getWindow(),visible=annotated&&window&&!window.isDestroyed()&&window.isVisible();
+      // The interface is intentionally captureable by Windows screenshot and
+      // snipping tools. For a C.O.D.Y-initiated screenshot, hide it only for
+      // the duration of the desktop capture so the assistant still sees the
+      // underlying document rather than its own chat window.
+      const window=this.getWindow(),visible=window&&!window.isDestroyed()&&window.isVisible();
       try{
         if(visible){window.hide();await new Promise(resolve=>setTimeout(resolve,150));}
         if(annotated&&this.captureContext){const current=await this.captureContext();if(area==='window'&&JSON.stringify(current?.window)!==JSON.stringify(context?.window))throw Error('The document window changed. Please try the screenshot again.');}
