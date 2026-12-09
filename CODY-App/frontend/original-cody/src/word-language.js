@@ -42,6 +42,18 @@ function naturalWordRequest(input,messages,currentMessageId){
     if(/\b(?:centred|centered|centre|center)\b/.test(text))format.align='center';
     if(/\b(?:a heading|heading 1)\b/.test(text))format.style='heading1';
     if(/\b(?:subheading|heading 2)\b/.test(text))format.style='heading2';
+    const heading=/\bheading ([1-9])\b/.exec(text);
+    if(heading)format.style='heading'+heading[1];
+    if(/\bsubtitle\b/.test(text))format.style='subtitle';
+    else if(/\btitle\b/.test(text))format.style='title';
+    const size=/\b(?:font size|size) (?:to )?(\d+(?:\.\d+)?)(?:\s*(?:pt|points?))?$/.exec(text);
+    if(size)format.fontSize=Number(size[1]);
+    const font=/\bfont (?:to )?["“]?([a-z][a-z0-9 ._-]*?)["”]?$/.exec(text);
+    if(font&&!/^size\b/.test(font[1]))format.fontName=font[1].trim();
+    if(/\bhighlight\b/.test(text)){
+      const colour=/\b(none|yellow|green|cyan|pink|blue|red|grey)\b/.exec(text);
+      format.highlight=colour?colour[1]:'yellow';
+    }
     if(/\bnumbered (?:list|points)\b/.test(text))format.list='number';
     if(/\b(?:normal paragraphs|plain text|remove (?:the )?bullets)\b/.test(text))format.list='none';
     const colour=/\b(red|blue|green|black|grey|gray|purple|orange)\b$/.exec(text);

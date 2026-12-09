@@ -2,23 +2,23 @@
 
 The Island FPS card follows the foreground window's process and its child GPU
 processes. PresentMon 2.6.1 supplies actual displayed-frame durations from Windows
-ETW. Desktop composition counts and monitor refresh rates are never substituted.
+ETW when permission is available; desktop composition is used as the automatic
+fallback when it is not.
 The dominant active swap chain is measured individually; multiple swap chains are
 not added together. The card updates once per second and stays pinned until hidden.
 
 The first sample and windows without observed frame events show `FPS …` with the
 focused app name. Previously observed streams with no new frames show zero after
-two seconds. Tracking errors keep the card visible with an explanatory status;
-they never reuse another app's FPS or show `N/A`.
+two seconds. If Windows blocks focused-app tracing, Cody automatically falls back
+to the Windows desktop composition rate and labels the reading `Desktop`.
 
 ## Windows permission
 
 PresentMon requires an administrator token or membership in Windows' **Performance
-Log Users** group. On access denial the card shows **Enable FPS tracking**. Windows
-access must be granted before game FPS can be measured. An administrator can add
-the Windows account to that local group; sign out and back in so Cody inherits the
-new token. Alternatively launch Cody elevated for a temporary test. Cody does not
-silently change group membership or repeatedly trigger elevation prompts.
+Log Users** group for focused-app FPS. If access is denied, Cody does not require
+the user to change Windows settings: it uses the desktop composition fallback.
+Focused game FPS becomes available automatically whenever Windows tracing is
+already permitted.
 
 ## Scope
 

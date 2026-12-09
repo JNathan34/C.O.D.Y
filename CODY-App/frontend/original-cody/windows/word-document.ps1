@@ -301,7 +301,7 @@ function TextEditRange($step) {
 
 function ApplyFormat($range,$step) {
     if($step.style){
-        $styleId=@{normal=-1;title=-63;heading1=-2;heading2=-3;label=-1}[[string]$step.style]
+        $styleId=@{normal=-1;title=-63;subtitle=-75;heading1=-2;heading2=-3;heading3=-4;heading4=-5;heading5=-6;heading6=-7;heading7=-8;heading8=-9;heading9=-10;label=-1}[[string]$step.style]
         $range.Style=$doc.Styles.Item($styleId)
         $range.Font.Reset()
         if($step.style -eq 'label'){$range.Font.Bold=-1}
@@ -507,7 +507,9 @@ foreach($step in $steps){
 }
 # Keep character-by-character typing for ordinary drafts. For a long document,
 # use several characters per frame so the animation does not take minutes.
-$charactersPerFrame=[int][Math]::Max(1,[Math]::Ceiling($typingLength/900))
+$typingSpeed=1
+if($payload.typingSpeed){$typingSpeed=[Math]::Min(10,[Math]::Max(1,[double]$payload.typingSpeed))}
+$charactersPerFrame=[int]([Math]::Max(1,[Math]::Ceiling($typingLength/900))*$typingSpeed)
 $script:selection=$word.Selection.Range.Duplicate
 $script:cursor=$script:selection.Duplicate
 $script:cursor.Collapse(1)
@@ -660,6 +662,8 @@ try {
             }
             'table-format' {
                 $table=CheckedTable $step.table;$editing=$true
+                ApplyFormat $table.Range $step
+                if($step.shading){$hex=[string]$step.shading;$table.Shading.BackgroundPatternColor=([Convert]::ToInt32($hex.Substring(1,2),16) + 256*[Convert]::ToInt32($hex.Substring(3,2),16) + 65536*[Convert]::ToInt32($hex.Substring(5,2),16))}
                 if($null -ne $step.header){$table.Rows.Item(1).HeadingFormat=if($step.header){-1}else{0};$table.Rows.Item(1).Range.Font.Bold=if($step.header){-1}else{0}}
                 if($null -ne $step.borders){$table.Borders.Enable=if($step.borders){-1}else{0}}
                 if($step.autoFit){$table.AutoFitBehavior(@{fixed=0;contents=1;window=2}[[string]$step.autoFit])}

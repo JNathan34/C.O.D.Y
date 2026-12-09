@@ -67,6 +67,10 @@ Examples include “create a new Word document with a short report about solar e
 
 Use the browser setup card in the app to connect its extension. Browser actions require a working extension/native-host connection. If a browser is not connected, reconnect it in the app before retrying.
 
+## Word formatting
+
+Word formatting examples: “highlight selected text in yellow”, “set font to Times New Roman”, “set font size for the whole document to 16”, “make the paragraph a heading 4”, “make the paragraph a subtitle”, “create a 3 by 4 table”, and “add a row after row 2 in table 1”. Headings 1–9, title and subtitle styles are supported. Table formatting can include fonts, sizes, text colours, highlighting, background shading, borders and automatic widths. Select text in Word to target only that text, or use “make that a title” after Cody writes an answer.
+
 ## Screen capture
 
 Ask for a screenshot or start a screen recording. Pause, resume and stop controls appear in the island. The C.O.D.Y interface is available to normal Windows screenshots and Snipping Tool captures. When C.O.D.Y takes its own screenshot, it hides its window briefly so the underlying document remains visible to the assistant. Recordings are saved as MP4 files. The 0.15.1 duration fix applies to new recordings; older recordings with incorrect metadata are not automatically rewritten.

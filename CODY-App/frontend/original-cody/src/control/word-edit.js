@@ -111,11 +111,11 @@ function wordScript(args,target){
  wordOperations()
  ].join('\n');
 }
-async function editWord(args,{runner=runPowerShell,target,signal}={}){
+async function editWord(args,{runner=runPowerShell,target,signal,typingSpeed=1}={}){
  const clean=validateWordArgs(args);
  if(clean.operation==='insert'){
   if(!target?.fingerprint)throw Error('Select an open Word document first.');
-  const result=await wordDocument.execute({steps:[{type:'insert',text:clean.text}]},target,{runner,signal});
+  const result=await wordDocument.execute({steps:[{type:'insert',text:clean.text}]},target,{runner,signal,typingSpeed});
   if(result.cancelled)return result;
   return {message:'Text inserted in Word.',document:result.document,operation:'insert',...(result.wordEdit?{wordEdit:result.wordEdit}:{}),...(result.wordContext?{wordContext:result.wordContext}:{})};
  }

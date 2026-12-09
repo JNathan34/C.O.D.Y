@@ -402,6 +402,28 @@ test('destination-first question requests draft the answer directly in Word',asy
   assert.equal(f.messages.at(-1).text,'Updated Notes.docx using local Word commands.');
 });
 
+test('add titles infers headings from document content and retries an unnecessary clarification',async()=>{
+ const paragraphs=[{number:1,text:'An ONT connects a fibre line to Ethernet.'},{number:2,text:'A modem converts signals on cable or telephone connections.'}];
+ const f=fixture({paragraphs,planner:(args,count)=>{
+  assert.equal(args.insertOnly,false);assert.match(args.text,/Infer concise wording/);
+  assert.deepEqual(JSON.parse(args.context).paragraphs,paragraphs);
+  if(count===1)return {question:'What would you like to change in the Word document?'};
+  return {steps:[{type:'select',scope:'paragraph',paragraph:1},{type:'paragraph',text:'ONT and Modem Comparison',style:'title'},
+   {type:'select',scope:'paragraph',paragraph:2},{type:'paragraph',text:'Modem',style:'heading1'}]};
+ }});
+ assert.equal((await f.send('add titles to the document')).word,true);await f.settled();
+ assert.equal(f.edits.length,1);assert.equal(f.calls.length,2);
+ assert.deepEqual(f.edits[0].args.plan.steps.map(s=>s.paragraph||s.text),[2,'Modem',1,'ONT and Modem Comparison']);
+ assert.equal(f.edits[0].args.allowSave,false);
+});
+
+test('add titles asks for content on an empty document and rejects destructive plans',async()=>{
+ const empty=fixture({planner:()=>assert.fail('Empty document needs a topic')});
+ await empty.send('add titles to the document');await empty.settled();assert.match(empty.messages.at(-1).text,/document is empty/);
+ const unsafe=fixture({paragraphs:[{number:1,text:'Original answer'}],planner:()=>({steps:[{type:'replace',scope:'paragraph',paragraph:1,text:'Replacement body',style:'title'}]})});
+ await unsafe.send('add headings to the document');await unsafe.settled();assert.equal(unsafe.edits.length,0);assert.match(unsafe.messages.at(-1).text,/more than titles/);
+});
+
 test('routine formatting and a chosen right-wrapped picture execute without an AI request',async()=>{
   const f=fixture({planner:()=>assert.fail('Routine formatting must stay local')});
   await f.send('set font size to 12','plugin:word');await f.settled();

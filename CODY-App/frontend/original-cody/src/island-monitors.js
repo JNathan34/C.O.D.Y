@@ -47,8 +47,8 @@ function monitorCommand(input){
 }
 function cpuSample(){const cores=os.cpus();return {idle:cores.reduce((sum,core)=>sum+core.times.idle,0),total:cores.reduce((sum,core)=>sum+Object.values(core.times).reduce((a,b)=>a+b,0),0)};}
 class IslandMonitors extends EventEmitter{
-  constructor({settingsFile,fetcher=fetch,readWindows,now=Date.now,fpsCounter,weather}={}){
-    super();Object.assign(this,{settingsFile,fetcher,now,fpsCounter});this.selected=new Set();this.previousCpu=cpuSample();this.data={};this.values={};this.lastWifi=null;this.readWindows=readWindows||(()=>new Promise((resolve,reject)=>{this.child=execFile('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(__dirname,'../windows/telemetry-snapshot.ps1').replace('app.asar'+path.sep,'app.asar.unpacked'+path.sep),'-Metrics',[...this.selected].join(',')],{windowsHide:true,timeout:12000,maxBuffer:200000},(error,stdout)=>{this.child=null;if(error)reject(Error('Windows sensor data is unavailable'));else{try{resolve(JSON.parse(stdout));}catch{reject(Error('Windows sensor data is unavailable'));}}});}));
+  constructor({settingsFile,fetcher=fetch,readWindows,now=Date.now,fpsCounter,readDesktopFrames,weather}={}){
+    super();Object.assign(this,{settingsFile,fetcher,now,fpsCounter,readDesktopFrames});this.selected=new Set();this.previousCpu=cpuSample();this.data={};this.values={};this.lastWifi=null;this.readWindows=readWindows||(()=>new Promise((resolve,reject)=>{this.child=execFile('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(__dirname,'../windows/telemetry-snapshot.ps1').replace('app.asar'+path.sep,'app.asar.unpacked'+path.sep),'-Metrics',[...this.selected].join(',')],{windowsHide:true,timeout:12000,maxBuffer:200000},(error,stdout)=>{this.child=null;if(error)reject(Error('Windows sensor data is unavailable'));else{try{resolve(JSON.parse(stdout));}catch{reject(Error('Windows sensor data is unavailable'));}}});}));
     this.resetFps();
     this.weather=weather||new Weather({fetcher,now});this.weatherLocation='';this.weatherGeneration=0;this.weatherNextUpdate=0;
     this.clockFormat=new Intl.DateTimeFormat('en-GB',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
@@ -115,6 +115,8 @@ class IslandMonitors extends EventEmitter{
     }
   }
   resetFps(){
+    this.desktopBaseline=null;
+    this.fpsReadAt=0;
     this.fpsPending=null;
     this.fpsNextRead=-Infinity;
     this.fpsCounter?.stop();
@@ -133,18 +135,40 @@ class IslandMonitors extends EventEmitter{
     try{
       const sample=await this.fpsCounter?.sample();
       if(this.fpsPending!==request)return;
-      this.fpsReadAt=this.now();
-      this.values.fps={
-        text:Number.isFinite(sample?.fps)&&sample.fps>=0?'FPS '+Math.round(sample.fps):'FPS …',
-        detail:sample?.detail||'Focused window',
-        tooltip:sample?.tooltip||'Waiting for focused app frame data',
-      };
+      if(this.readDesktopFrames&&(!Number.isFinite(sample?.fps)||sample.fps<0))await this.refreshDesktopFps(request);
+      else if(Number.isFinite(sample?.fps)&&sample.fps>=0){
+        this.desktopBaseline=null;
+        this.fpsReadAt=this.now();
+        this.values.fps={text:'FPS '+Math.round(sample.fps),detail:sample?.detail||'Focused window',tooltip:sample?.tooltip||'Displayed FPS · focused app presentation stream'};
+      }else{
+        this.fpsReadAt=this.now();
+        this.values.fps={text:'FPS …',detail:sample?.detail||'Focused window',tooltip:sample?.tooltip||'Waiting for focused app frame data'};
+      }
     }catch{
       if(this.fpsPending!==request)return;
-      this.fpsReadAt=this.now();
-      this.values.fps={text:'FPS …',detail:'Waiting for window',tooltip:'Waiting for the focused window to provide frame data'};
+      if(this.readDesktopFrames)await this.refreshDesktopFps(request);
+      else{this.fpsReadAt=this.now();this.values.fps={text:'FPS …',detail:'Waiting for window',tooltip:'Waiting for the focused window to provide frame data'};}
     }finally{
       if(this.fpsPending===request){this.fpsPending=null;this.publish();}
+    }
+  }
+  async refreshDesktopFps(request){
+    try{
+      const sample=await this.readDesktopFrames();
+      if(this.fpsPending!==request)return;
+      if(!Number.isSafeInteger(sample?.frames)||sample.frames<0||!Number.isFinite(sample.time))throw Error('No desktop frame sample');
+      const previous=this.desktopBaseline;
+      this.desktopBaseline=sample;
+      this.fpsReadAt=this.now();
+      const elapsed=sample.time-previous?.time;
+      if(elapsed>0&&elapsed<=5000&&sample.frames>=previous.frames){
+        const fps=Math.round((sample.frames-previous.frames)*1000/elapsed);
+        this.values.fps={text:'FPS '+fps,detail:'Desktop',tooltip:'Measured Windows desktop composition rate'};
+      }else this.values.fps={text:'FPS …',detail:'Desktop',tooltip:'Measuring Windows desktop composition'};
+    }catch{
+      if(this.fpsPending!==request)return;
+      this.desktopBaseline=null;this.fpsReadAt=this.now();this.fpsNextRead=this.fpsReadAt+5000;
+      this.values.fps={text:'FPS …',detail:'Desktop',tooltip:'Waiting for Windows desktop composition'};
     }
   }
   async refreshWeather(){

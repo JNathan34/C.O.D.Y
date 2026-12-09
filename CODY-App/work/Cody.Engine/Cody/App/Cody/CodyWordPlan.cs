@@ -80,10 +80,11 @@ internal static class CodyWordPlan
                 {"type":"update-fields"}
                 {"type":"new-document"}
                 Formatting fields on paragraph, replace and format steps may be
-                style normal/title/heading1/heading2/label, bold/italic/underline booleans,
+                style normal/title/subtitle/heading1 through heading9/label, bold/italic/underline booleans,
                 fontSize 6..72, align left/center/right/justify, spaceBefore/spaceAfter 0..72,
                 lineSpacing 1..3, list none/bullet/number, fontName (a real font name),
                 color (#RRGGBB), highlight none/yellow/green/cyan/pink/blue/red/grey,
+                Table-format also supports these formatting properties and shading (#RRGGBB) for the whole table.
                 strike/superscript/subscript/keepWithNext/pageBreakBefore booleans,
                 leftIndent/rightIndent 0..144 and firstLineIndent -72..72 points.
                 Tables have 1..50 rows, 1..12 columns of plain strings, the same column

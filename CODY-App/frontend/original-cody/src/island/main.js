@@ -62,6 +62,7 @@ const DEFAULTS = Object.freeze({
   showMediaWidget: true,
   hideNotificationText: false,
   chatAfterSend: 'stay-open',
+  typingSpeed: 1,
   animationSpeed: 'normal', // slow | normal | fast | off
   revealStyle: 'liquid', // liquid | simple | none
   enableHotkey: true,
@@ -139,6 +140,7 @@ function validateSettings(patch, old = settings) {
   if (!['slow','normal','fast','off'].includes(next.animationSpeed)) next.animationSpeed = 'normal';
   if (!['liquid','simple','none'].includes(next.revealStyle)) next.revealStyle = 'liquid';
   if (!['stay-open','minimise'].includes(next.chatAfterSend)) next.chatAfterSend = DEFAULTS.chatAfterSend;
+  next.typingSpeed = Number.isInteger(next.typingSpeed) ? Math.min(10,Math.max(1,next.typingSpeed)) : 1;
   next.hotkeyMode = 'hold'; // previous toggle settings must never override push-to-talk
   next.quickMessagePhrase = next.quickMessagePhrase.trim().slice(0, 1000);
   next.activityHideDelay = Math.max(0, Math.min(10000, next.activityHideDelay));

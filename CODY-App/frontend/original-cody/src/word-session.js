@@ -19,6 +19,26 @@ const CompoundEdit=/(?:\b(?:and|then)\s+|[,;]\s*)(?:then\s+)?(?:please\s+)?(?:sa
 const InlineWordDraft=/^(?:write|type|put|add|insert)\s+(?:in|into|inside|on|onto)\s+(?:(?:this|the|my|a)\s+)?(?:Word\s+)?(?:document|doc)\s+(.+)$/i;
 const Introduction='Hi, I’m C.O.D.Y., a Windows desktop assistant. You can talk to me or type a request. I can help you draft text, explain what’s on your screen, and point out details with drawings.';
 
+function titleRequest(text){
+  return /^(?:add|insert|create|give|put)(?: me)? (?:some |suitable |appropriate |a |the )?(?:titles?|headings?|section headings|titles and headings|headings and titles)(?: (?:to|in|into|for|on) (?:this|the|my|current|open) (?:Word )?doc(?:ument)?)?[.!?]*$/i.test(commandText(text,{imperativeOnly:true}));
+}
+function titlePlan(plan,paragraphs){
+  const groups=[],available=new Set(paragraphs.map(p=>p.number));
+  for(let i=0;i<plan.steps.length;i++){
+    const step=plan.steps[i];
+    if(!available.has(step.paragraph)||step.through!==undefined)throw Error('The heading plan targeted a paragraph outside the document context. No change was made.');
+    if(step.type==='format'&&step.scope==='paragraph'&&/^(?:title|heading[1-9])$/.test(step.style))groups.push({paragraph:step.paragraph,steps:[step]});
+    else if(step.type==='select'&&step.scope==='paragraph'){
+      const heading=plan.steps[++i];
+      if(!heading||heading.type!=='paragraph'||!heading.text?.trim()||/[\r\n]/.test(heading.text)||!/^(?:title|heading[1-9])$/.test(heading.style))throw Error('Word did not return a complete heading insertion. No change was made.');
+      groups.push({paragraph:step.paragraph,steps:[step,heading]});
+    }else throw Error('The heading plan would change more than titles and headings. No change was made.');
+  }
+  if(new Set(groups.map(g=>g.paragraph)).size!==groups.length)throw Error('Word returned overlapping heading targets. No change was made.');
+  // Apply from the end so insertions never shift a later original target.
+  return {steps:groups.sort((a,b)=>b.paragraph-a.paragraph).flatMap(g=>g.steps)};
+}
+
 function answerTransfer(text,wordSelected=false){
   const command=commandText(text,{imperativeOnly:true});
   const destination=new RegExp('\\s+(?:in|into|to|inside|onto)\\s+'+WORD_TARGET+'(?:\\s*,?\\s*please)?[.!?]*$','i');
@@ -265,6 +285,9 @@ class WordSession {
       throw Error('The Word document changed since the previous request. Send the complete request for the intended document.');
     }
     const request=previous?previous.text+'\nFollow-up from the user\n'+text:text;
+    const addingTitles=titleRequest(text);
+    if(addingTitles&&!snapshot.context.paragraphs?.some(p=>p.text?.trim()))
+      return this.ask(chatId,'The document is empty. What should it be about?',request,snapshot.target,files,'topic');
     const revision=natural?.kind==='revision'?focus:revisionTarget(request);
     if(!direct&&revision?.scope==='selection'){
       if(snapshot.target.start===snapshot.target.end)return {reply:'Select the text you want rewritten in Word, then ask again.'};
@@ -283,6 +306,7 @@ class WordSession {
     const images=requestedPaths(request,attachments).filter(isImageAttachment);
     let plan=direct,note='';
     let draftingRequest=request;
+    if(addingTitles)draftingRequest='Add suitable titles and section headings to the existing Word document using the numbered paragraphs in context. Infer concise wording from the existing content; choose the titles yourself. This is the complete requested change. Preserve every existing body paragraph, question, answer and image. Use format steps with scope paragraph and explicit paragraph number to style an existing heading. To insert a new heading, use select with scope paragraph and its ORIGINAL paragraph number, then one paragraph step with the generated title text and style title or heading1/heading2. Use title for the main title. Do not return a generic question asking what to change or asking for the titles. Do not delete or replace body text. User request: '+text;
     let draftKind=!previous&&!attachments.length&&!images.length?simpleDraft(request):null;
     if(previous?.kind==='topic'&&!attachments.length){
       const followUp=commandText(text,{imperativeOnly:true});
@@ -319,12 +343,17 @@ class WordSession {
         context.reference=excerpt;
       }
       if(signal?.aborted)return {cancelled:true,reply:'Word request cancelled.'};
-      const generated=await this.engine.request('word-plan',{
+      let generated=await this.engine.request('word-plan',{
         text:draftingRequest,context:JSON.stringify(context),
         assets:JSON.stringify(images.map((file,index)=>({index,name:path.basename(file)}))),
         insertOnly:draftKind==='prose'
       });
       if(signal?.aborted)return {cancelled:true,reply:'Word request cancelled.'};
+      if(addingTitles&&!Array.isArray(generated.steps)){
+        generated=await this.engine.request('word-plan',{text:draftingRequest+' Return the supported steps now. The existing document supplies the topic and targets.',context:JSON.stringify(context),assets:'[]',insertOnly:false});
+        if(signal?.aborted)return {cancelled:true,reply:'Word request cancelled.'};
+        if(!Array.isArray(generated.steps))throw Error('C.O.D.Y. could not generate a heading plan for this document. No change was made.');
+      }
       if(typeof generated.question==='string'&&!generated.steps){
         if(!generated.question.trim()||generated.question.length>1000)throw Error('Word returned an invalid clarification.');
         return this.ask(chatId,generated.question,request,snapshot.target,attachments);
@@ -337,7 +366,7 @@ class WordSession {
         this.pending.delete(chatId);
         return {reply:'The direct Word editor could not apply this request. '+generated.unsupported.trim().slice(0,600)+' Tell me which text or part of the document you want changed.',context:snapshot.target};
       }
-      plan=generated;
+      plan=addingTitles?titlePlan(generated,snapshot.context.paragraphs):generated;
       if(revision&&Array.isArray(plan.steps)){
         const writes=plan.steps.filter(step=>['save','save-as','export-pdf'].includes(step.type));
         const edits=plan.steps.filter(step=>!writes.includes(step));

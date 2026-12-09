@@ -2,6 +2,21 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {validatePlan,wordIntent,directPlan}=require('../src/control/word-document');
 const {naturalWordRequest}=require('../src/word-language');
+
+test('expanded Word formatting keeps exact scopes and table indices',()=>{
+ for(const [input,expected] of [
+  ['highlight selected text in yellow',{type:'format',scope:'selection',highlight:'yellow'}],
+  ['make the paragraph a heading 4',{type:'format',scope:'paragraph',style:'heading4'}],
+  ['set font to Times New Roman',{type:'format',scope:'paragraph',fontName:'Times New Roman'}],
+  ['set font size to 12',{type:'format',scope:'paragraph',fontSize:12}],
+  ['set font size for the whole document to 16',{type:'format',scope:'document',fontSize:16}],
+  ['add a row after row 2 in table 1',{type:'table-row',table:1,row:2,action:'after'}]
+ ])assert.deepEqual(directPlan(input).steps[0],expected,input);
+ assert.equal(validatePlan({steps:[{type:'format',scope:'selection',style:'heading9'}]}).steps[0].style,'heading9');
+ const table=validatePlan({steps:[{type:'table-format',table:1,fontName:'Arial',fontSize:14,shading:'#FFFF00'}]}).steps[0];
+ assert.equal(table.fontSize,14);assert.equal(table.shading,'#FFFF00');
+ assert.throws(()=>validatePlan({steps:[{type:'table-format',table:1,shading:'yellow'}]}),/shading/);
+});
 const {WordSession}=require('../src/word-session');
 const target={document:'Notes.docx',fullName:'C:\\Notes.docx',window:'123',fingerprint:'current',start:60,end:60};
 const source={...target,start:20,end:40,text:'An answer to revise.'};

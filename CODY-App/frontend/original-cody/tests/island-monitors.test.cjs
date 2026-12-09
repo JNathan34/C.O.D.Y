@@ -54,7 +54,7 @@ test('Wi-Fi traffic waits for a baseline, measures both directions, and resets a
     time+=5000;reading={error:'unavailable'};monitors.sample();await flush();assert.equal(monitors.values.wifiSpeed.text,'Wi-Fi N/A');
   }finally{monitors.close();}
 });
-test('FPS follows focused app samples and never falls back to desktop FPS',async()=>{
+test('FPS follows focused app samples and falls back to desktop FPS when needed',async()=>{
   let time=1000,sample={fps:47,detail:'Game',tooltip:'Displayed FPS'},reads=0,stops=0;
   const monitors=new IslandMonitors({now:()=>time,fpsCounter:{sample:async()=>{reads++;return sample;},stop:()=>stops++}});
   try{
@@ -68,6 +68,17 @@ test('FPS follows focused app samples and never falls back to desktop FPS',async
     assert.equal(monitors.snapshot().active,true);assert.equal(reads,4);assert.equal(stops,1);
   }finally{monitors.close();}
   assert.equal(stops,2);
+});
+
+test('FPS automatically uses desktop composition when focused tracking is unavailable',async()=>{
+  let time=1000,frames=100;
+  const monitors=new IslandMonitors({now:()=>time,fpsCounter:{sample:async()=>({fps:null,detail:'Enable FPS tracking'}),stop(){}},readDesktopFrames:async()=>({frames,time})});
+  try{
+    await monitors.execute(monitorCommand('show FPS'));await flush();
+    assert.equal(monitors.values.fps.detail,'Desktop');
+    time=2000;frames=160;monitors.sample();await flush();
+    assert.equal(monitors.values.fps.text,'FPS 60');assert.equal(monitors.values.fps.detail,'Desktop');
+  }finally{monitors.close();}
 });
 
 test('FPS errors keep its card visible without inventing a reading or hiding RAM',async()=>{

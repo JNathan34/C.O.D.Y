@@ -258,8 +258,8 @@ class ComputerController {
       case 'app.split':result=await splitApps(await Promise.all(clean.apps.map(app=>this.layoutApp(app))),{...clean,runner:this.runner});break;
       case 'window.manage':result=await manageWindow(clean.app?{...clean,app:await this.layoutApp(clean.app)}:clean,{runner:this.runner});break;
       case 'text.proofread':if(!this.proofread)throw Error('Spelling correction is unavailable.');result=await this.proofread(clean.target);if(typeof result?.changed!=='boolean')throw Error('Spelling correction outcome was not verified.');break;
-      case 'word.edit':result=await editWord(clean,{runner:this.runner,target:wordTarget,signal:context.signal});break;
-      case 'word.document':result=await wordDocument.execute(clean.plan,clean.target,{runner:this.runner,signal:context.signal,overwrite});break;
+      case 'word.edit':result=await editWord(clean,{runner:this.runner,target:wordTarget,signal:context.signal,typingSpeed:this.typingSpeed?.()});break;
+      case 'word.document':result=await wordDocument.execute(clean.plan,clean.target,{runner:this.runner,signal:context.signal,overwrite,typingSpeed:this.typingSpeed?.()});break;
       case 'window.pin':result=await appPin(await this.layoutApp(clean.app),clean.pinned,{runner:this.runner});break;
       case 'audio.set':result=this.nativeAudio?await this.nativeAudio.set(clean.level):await this.runner(windows.audioSet(clean.level));break;
       case 'discord.voice':case 'discord.share':case 'discord.stop-share':case 'discord.leave':result=await runDiscordCommand(action,clean,{runner:this.runner,signal:context.signal});break;

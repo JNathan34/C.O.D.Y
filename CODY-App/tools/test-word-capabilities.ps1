@@ -17,6 +17,13 @@ try{
  $range=$fixtureDoc.Paragraphs.Item(2).Range
  Check ($range.Font.Name -eq 'Calibri' -and $range.Font.Size -eq 14 -and $range.Font.Color -eq 255 -and $range.HighlightColorIndex -eq 7) 'Direct font, colour and highlight formatting'
  Check ($fixtureDoc.Paragraphs.Item(1).Range.Font.Color -ne 255) 'Formatting leaves the question unchanged'
+ Edit @(@{type='format';scope='paragraph';paragraph=2;style='heading4'})|Out-Null
+ Check ($fixtureDoc.Paragraphs.Item(2).Range.Style.NameLocal -eq $fixtureDoc.Styles.Item(-5).NameLocal) 'Apply built-in Heading 4'
+ Edit @(@{type='format';scope='paragraph';paragraph=2;style='subtitle'})|Out-Null
+ Check ($fixtureDoc.Paragraphs.Item(2).Range.Style.NameLocal -eq $fixtureDoc.Styles.Item(-75).NameLocal) 'Apply built-in Subtitle'
+ ResetText "An ONT connects fibre to Ethernet.`rA modem converts cable or telephone signals.`r"
+ Edit @(@{type='select';scope='paragraph';paragraph=2},@{type='paragraph';text='Modem';style='heading1'},@{type='select';scope='paragraph';paragraph=1},@{type='paragraph';text='ONT and Modem Comparison';style='title'})|Out-Null
+ Check (([string]$fixtureDoc.Content.Text) -ceq "ONT and Modem Comparison`rAn ONT connects fibre to Ethernet.`rModem`rA modem converts cable or telephone signals.`r") 'Insert titles at original paragraph targets while preserving every body paragraph'
  ResetText "Alpha beta Alpha`r"
  Edit @(@{type='find-replace';find='Alpha';replace='Gamma';scope='document';all=$true;matchCase=$true;wholeWord=$true})|Out-Null
  Check ([string]$fixtureDoc.Content.Text -ceq "Gamma beta Gamma`r") 'Literal replace-all edits every intended occurrence'
@@ -26,6 +33,8 @@ try{
  ResetText "`r"
  Edit @(@{type='table';data=@(@('Feature','Benefit'),@('Local','Direct Word edits'));header=$true;scope='cursor'})|Out-Null
  Check ($fixtureDoc.Tables.Count -eq 1 -and $fixtureDoc.Tables.Item(1).Rows.Count -eq 2) 'Create a populated table with a heading row'
+ Edit @(@{type='table-format';table=1;fontName='Arial';fontSize=14;shading='#FFFF00'})|Out-Null
+ Check ($fixtureDoc.Tables.Item(1).Range.Font.Size -eq 14 -and $fixtureDoc.Tables.Item(1).Range.Font.Name -eq 'Arial' -and $fixtureDoc.Tables.Item(1).Cell(2,1).Shading.BackgroundPatternColor -eq 65535) 'Apply table font, size and shading'
  Check ((InvokeHelper 'snapshot').context.tables[0].data[1][1] -eq 'Direct Word edits') 'Table values are readable in future document context'
  Edit @(@{type='table-cell';table=1;row=2;column=2;text='Updated benefit'})|Out-Null
  Check (([string]$fixtureDoc.Tables.Item(1).Cell(2,2).Range.Text).StartsWith('Updated benefit')) 'Edit one table cell'

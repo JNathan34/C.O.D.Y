@@ -5,7 +5,7 @@ const os=require('node:os');
 const {runPowerShell,psQuote}=require('./windows');
 const {parseTextEdit,revisionTarget,validateTextTarget}=require('./word-text-edits');
 
-const STYLES=new Set(['normal','title','heading1','heading2','label']);
+const STYLES=new Set(['normal','title','subtitle','heading1','heading2','heading3','heading4','heading5','heading6','heading7','heading8','heading9','label']);
 const ALIGNMENTS=new Set(['left','center','right','justify']);
 const SCOPES=new Set(['cursor','selection','paragraph','document','append','range']);
 const bounded=(value,min,max,label)=>{if(!Number.isFinite(value)||value<min||value>max)throw Error('Invalid Word '+label+'.');return value;};
@@ -138,6 +138,8 @@ function validatePlan(plan,{images=[],paths=[],allowSave=false}={}){
       case 'table-delete':output.table=index(step.table,50);break;
       case 'table-format':
         output.table=index(step.table,50);
+        Object.assign(output,formatting(step));
+        if(step.shading!==undefined){if(!/^#[\da-f]{6}$/i.test(step.shading))throw Error('Use a six-digit table shading colour.');output.shading=step.shading;}
         for(const key of ['header','borders'])if(step[key]!==undefined){if(typeof step[key]!=='boolean')throw Error('Invalid table formatting.');output[key]=step[key];}
         if(step.autoFit!==undefined){if(!['contents','window','fixed'].includes(step.autoFit))throw Error('Invalid table width.');output.autoFit=step.autoFit;}break;
       case 'header':case 'footer':
@@ -198,8 +200,17 @@ function directPlan(text,files=[]){
   const textEdit=parseTextEdit(text);
   if(textEdit)return validatePlan(textEdit);
   text=text.trim().replace(/^(?:(?:hey\s+)?cody[,\s]+|(?:can|could|would) you\s+|please\s+)+/i,'');
-  const selection=/\b(?:selected|selection)\b/i.test(text)?'selection':'paragraph';
+  const selection=/\b(?:whole|entire|all)\b.*\b(?:document|text)\b/i.test(text)?'document':/\b(?:selected|selection|highlighted)\b/i.test(text)?'selection':'paragraph';
   let match;
+  const subject='(?:(?:this|the|my|current|selected|highlighted|whole|entire) )?(?:text|selection|paragraph|document|title)';
+  const styleMatch=new RegExp('^(?:make|format|turn|set|change) '+subject+' (?:as |into |to )?(?:a |the )?(title|subtitle|normal(?: text)?|heading(?: [1-9])?|subheading)[.!]?$', 'i').exec(text);
+  if(styleMatch){const name=styleMatch[1].toLowerCase();return {steps:[{type:'format',scope:selection,style:name==='heading'?'heading1':name==='subheading'?'heading2':name.startsWith('normal')?'normal':name.replace(' ','')}]};}
+  if((match=new RegExp('^(?:set|change) (?:'+subject+"(?:'s)? )?font(?! size\\b)(?: name)? (?:to )?[\"“]?([\\p{L}\\p{N} ._-]+?)[\"”]?[.!]?$",'iu').exec(text)))return validatePlan({steps:[{type:'format',scope:selection,fontName:match[1].trim()}]});
+  if((match=new RegExp('^(?:highlight '+subject+'(?: in)?|set '+subject+' highlight(?: to)?) (none|yellow|green|cyan|pink|blue|red|grey)[.!]?$','i').exec(text)))return {steps:[{type:'format',scope:selection,highlight:match[1].toLowerCase()}]};
+  if(new RegExp('^(?:remove|clear) (?:the )?highlight(?:ing)? (?:from|on) '+subject+'[.!]?$','i').test(text))return {steps:[{type:'format',scope:selection,highlight:'none'}]};
+  if((match=/^(?:add|insert) (?:a )?(row|column) (before|after) (?:row|column) (\d+) in table (\d+)[.!]?$/i.exec(text)))return validatePlan({steps:[{type:'table-'+match[1].toLowerCase(),action:match[2].toLowerCase(),[match[1].toLowerCase()]:Number(match[3]),table:Number(match[4])}]});
+  if((match=/^(?:delete|remove) (row|column) (\d+) (?:from|in) table (\d+)[.!]?$/i.exec(text)))return validatePlan({steps:[{type:'table-'+match[1].toLowerCase(),action:'delete',[match[1].toLowerCase()]:Number(match[2]),table:Number(match[3])}]});
+  if((match=/^(?:set|change) (?:the )?font size (?:of|for) (?:the )?(whole|entire|selected|highlighted) (?:document|text)(?: to)? (\d+(?:\.\d+)?)(?: points?|pt)?[.!]?$/i.exec(text)))return validatePlan({steps:[{type:'format',scope:/whole|entire/i.test(match[1])?'document':'selection',fontSize:Number(match[2])}]});
   if(/^(?:create|make|open|start)(?: me)? (?:a )?(?:new|blank)(?: Word)? document[.!]?$/i.test(text))return {steps:[{type:'new-document'}]};
   if(/^(?:turn|switch) (on|off) (?:track changes|change tracking)(?: in Word)?[.!]?$/i.test(text))return {steps:[{type:'track-changes',enabled:/\bon\b/i.test(text)}]};
   if(/^(?:add|insert) page numbers(?: in Word)?[.!]?$/i.test(text))return {steps:[{type:'page-numbers',location:'footer',align:'right'}]};
@@ -267,7 +278,7 @@ async function referenceLayout(file,{runner=runPowerShell}={}){
   return {name:path.basename(file),paragraphs:result.paragraphs};
 }
 
-async function execute(plan,target,{runner=runPowerShell,signal,overwrite=[]}={}){
+async function execute(plan,target,{runner=runPowerShell,signal,overwrite=[],typingSpeed=1}={}){
   if(signal?.aborted)return {cancelled:true};
   const directory=signal?fs.mkdtempSync(path.join(os.tmpdir(),'cody-word-edit-')):null;
   const cancelPath=directory?path.join(directory,'cancel'):null;
@@ -275,7 +286,7 @@ async function execute(plan,target,{runner=runPowerShell,signal,overwrite=[]}={}
   const abort=()=>{try{fs.writeFileSync(cancelPath,'');}catch{}};
   signal?.addEventListener('abort',abort,{once:true});
   try{
-    const result=decode(await runner(script(),{timeout:0,input:JSON.stringify({mode:'execute',plan,target,overwrite,cancelPath})}));
+    const result=decode(await runner(script(),{timeout:0,input:JSON.stringify({mode:'execute',plan,target,overwrite,cancelPath,typingSpeed:Math.min(10,Math.max(1,Number(typingSpeed)||1))})}));
     if(result.ok===true&&result.cancelled===true)return {cancelled:true};
     if(result.ok!==true||result.completed!==plan.steps.length||typeof result.document!=='string')
       throw Error('Word did not verify every requested document operation.');

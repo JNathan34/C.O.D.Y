@@ -21,10 +21,10 @@ module.exports=async({win,island,store,monitors})=>{
     await prompt('hide Wi-Fi speed');await prompt('show FPS 24/7');
     await until(()=>evaluate(`document.getElementById('island-info').dataset.monitor==='fps'&&/^FPS (?:[0-9]+|…)$/.test(document.getElementById('island-info-text').textContent)`));
     const fps=await card('fps');
-    check('Focused FPS stays on the regular monitor card without desktop fallback or N/A',fps.bottom!=='Desktop'&&!/N\/A/.test(fps.top)&&fps.topFits&&fps.bottomFits,fps);
+    check('FPS stays on the regular monitor card with automatic fallback',!/^FPS N\/A$/.test(fps.top)&&fps.topFits&&fps.bottomFits,fps);
     await prompt('show RAM');await card('ram');
     const rotatedFps=await card('fps');
-    check('FPS and RAM rotate through the same card',/^FPS (?:[0-9]+|…)$/.test(rotatedFps.top)&&rotatedFps.bottom!=='Desktop');
+    check('FPS and RAM rotate through the same card',/^FPS (?:[0-9]+|…)$/.test(rotatedFps.top));
     await prompt('clear the island');await wait(1200);check('cleared monitors stay hidden during sampling',!monitors.snapshot().active&&!JSON.parse(fs.readFileSync(monitors.settingsFile,'utf8')).metrics.length);
   }catch(error){results.push({name:'verification error',passed:false,error:error.stack});console.error(error);}
   finally{

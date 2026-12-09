@@ -60,7 +60,7 @@
     funReactions:true,sunglassesEnabled:true,pretendSleepEnabled:true,wifiReactions:true,showMediaWidget:true,weatherUnit:'celsius',weatherCity:'',
     startListeningOnHotkey:true,hotkeyMode:'hold',activityHideDelay:1600,
     quickMessageEnabled:true,quickMessagePhrase:'done',
-    fontScale:100,guiScale:100,hideNotificationText:false,chatAfterSend:'stay-open',
+    fontScale:100,guiScale:100,hideNotificationText:false,chatAfterSend:'stay-open',typingSpeed:1,
     enableHotkey:true,wakeWordEnabled:false,wakeHeyCody:true,wakeOkayCody:true,wakeCody:true,mascotLook:'blue',accentColor:window.CODYLooks.blue.color,cursorColor:'accent',cursorSize:100,hideFloatingCursor:false,screenHighlight:true,shakeToDetach:true,voiceId:'',voiceRate:1,voicePitch:1,voiceVolume:1,micDeviceId:'',micSensitivity:1,visibility:'always'
   };
   let settings = {...DEFAULTS};
