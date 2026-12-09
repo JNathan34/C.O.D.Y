@@ -43,10 +43,11 @@ app.whenReady().then(async () => {
 
     await capture.execute('start');
     await wait(1100);
-    if(!process.argv.includes('--continuous')){
+    const paused = !process.argv.includes('--continuous');
+    if(paused){
       await capture.execute('pause');
       const elapsed = capture.snapshot().elapsedMs;
-      await wait(280);
+      await wait(1200);
       assert.equal(capture.snapshot().elapsedMs, elapsed);
       await capture.execute('resume');
     }
@@ -70,9 +71,11 @@ app.whenReady().then(async () => {
       'v.onerror=()=>{clearTimeout(timeout);reject(Error(v.error.message));};v.load();})'
     );
     assert.ok(decoded.width > 0 && decoded.height > 0 && decoded.duration > 1);
-    assert.ok(Math.abs(decoded.duration*1000-capture.snapshot().elapsedMs)<1500,
-      'saved playback duration ('+decoded.duration+' seconds) must agree with the recording timer ('+capture.snapshot().elapsedMs+' ms)');
-    console.log(JSON.stringify({ passed: true, screenshot: { width, height }, recording: decoded, elapsedMs: capture.snapshot().elapsedMs, bytes: video.length }));
+    const elapsedMs = capture.snapshot().elapsedMs;
+    const driftMs = Math.round(decoded.duration*1000-elapsedMs);
+    assert.ok(Math.abs(driftMs)<250,
+      'saved playback duration ('+decoded.duration+' seconds) must agree with the recording timer ('+elapsedMs+' ms)');
+    console.log(JSON.stringify({ passed: true, paused, screenshot: { width, height }, recording: decoded, elapsedMs, driftMs, bytes: video.length }));
   } catch (error) {
     console.error(error);
     process.exitCode = 1;

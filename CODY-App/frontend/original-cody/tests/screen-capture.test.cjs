@@ -12,19 +12,23 @@ test('screen commands route locally while unrelated requests remain AI questions
   for(const text of ['explain screen recording','record a song','start screen recording and email it','pause my music'])assert.equal(captureCommand(text),null,text);
 });
 async function fixture(){
-  const root=await fs.mkdtemp(path.join(os.tmpdir(),'cody-capture-test-')),handlers=new Map();let now=1000;
-  const capture=new ScreenCapture({ipcMain:{handle:(name,fn)=>handlers.set(name,fn),on:(name,fn)=>handlers.set(name,fn)},pictures:root,videos:root,now:()=>now});
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'cody-capture-test-')),handlers=new Map();let now=1000,workerElapsed=0;
+  const capture=new ScreenCapture({ipcMain:{handle:(name,fn)=>handlers.set(name,fn),on:(name,fn)=>handlers.set(name,fn)},pictures:root,videos:root,now:()=>now,clock:()=>now});
   capture.source=async()=>({source:{id:'screen:0:0'},display:{size:{width:1920,height:1080},scaleFactor:1}});
   capture.makeWorker=async()=>{};
-  capture.request=async action=>{if(action==='stop'){const video=require('./helpers/fragmented-mp4.cjs').fixture();await capture.file.writeFile(video);capture.bytes+=video.length;}return {ok:true};};
-  return {capture,handlers,setNow:value=>now=value,cleanup:async()=>{if(capture.active)await capture.execute('stop');for(const name of await fs.readdir(root))await fs.unlink(path.join(root,name));await fs.rmdir(root);}};
+  capture.request=async action=>{if(action==='stop'){const video=require('./helpers/fragmented-mp4.cjs').fixture();await capture.file.writeFile(video);capture.bytes+=video.length;}return {elapsedMs:workerElapsed};};
+  return {capture,handlers,setNow:value=>now=value,setWorkerElapsed:value=>workerElapsed=value,cleanup:async()=>{if(capture.active)await capture.execute('stop');for(const name of await fs.readdir(root))await fs.unlink(path.join(root,name));await fs.rmdir(root);}};
 }
 test('pause freezes elapsed time, resume excludes the pause, stop commits saved bytes',async()=>{
   const s=await fixture();try{
-    await s.capture.execute('start');s.setNow(3500);assert.equal(s.capture.snapshot().elapsedMs,2500);
-    await s.capture.execute('pause');s.setNow(9000);assert.equal(s.capture.snapshot().elapsedMs,2500);
-    await s.capture.execute('resume');s.setNow(10000);assert.equal(s.capture.snapshot().elapsedMs,3500);
-    const saved=await s.capture.execute('stop');assert.equal(s.capture.status,'saved');assert.equal(s.capture.snapshot().elapsedMs,3500);assert.equal(path.extname(saved.path),'.mp4');const video=await fs.readFile(saved.path);assert.equal(video.subarray(4,8).toString(),'ftyp');assert.equal(video.subarray(8,12).toString(),'isom');
+    s.setWorkerElapsed(1200);
+    await s.capture.execute('start');assert.equal(s.capture.snapshot().elapsedMs,1200);
+    s.setNow(3500);assert.equal(s.capture.snapshot().elapsedMs,3700);
+    s.setWorkerElapsed(3660);
+    await s.capture.execute('pause');s.setNow(9000);assert.equal(s.capture.snapshot().elapsedMs,3660);
+    await s.capture.execute('resume');s.setNow(10000);assert.equal(s.capture.snapshot().elapsedMs,4660);
+    s.setWorkerElapsed(4640);
+    const saved=await s.capture.execute('stop');assert.equal(s.capture.status,'saved');assert.equal(s.capture.snapshot().elapsedMs,4640);assert.equal(path.extname(saved.path),'.mp4');const video=await fs.readFile(saved.path);assert.equal(video.subarray(4,8).toString(),'ftyp');assert.equal(video.subarray(8,12).toString(),'isom');
     await assert.rejects(fs.stat(s.capture.partial),{code:'ENOENT'});
   }finally{await s.cleanup();}
 });

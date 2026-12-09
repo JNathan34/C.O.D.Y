@@ -27,8 +27,8 @@ function captureCommand(input,{recording=false}={}){
   return null;
 }
 class ScreenCapture extends EventEmitter{
-  constructor({BrowserWindow,ipcMain,desktopCapturer,screen,clipboard,nativeImage,shell,pictures,videos,annotations,monitorAccess,dialog,getWindow=()=>null,captureContext,neutralWindow,withCaptureUI=action=>action(),now=Date.now,captureImage=captureScreenshot,composeImage=composeScreenshot,pickRegion=selectRegion}){
-    super();Object.assign(this,{BrowserWindow,ipcMain,desktopCapturer,screen,clipboard,nativeImage,shell,pictures,videos,annotations,monitorAccess,dialog,getWindow,captureContext,neutralWindow,withCaptureUI,now,captureImage,composeImage,pickRegion});
+  constructor({BrowserWindow,ipcMain,desktopCapturer,screen,clipboard,nativeImage,shell,pictures,videos,annotations,monitorAccess,dialog,getWindow=()=>null,captureContext,neutralWindow,withCaptureUI=action=>action(),now=Date.now,clock=()=>performance.now(),captureImage=captureScreenshot,composeImage=composeScreenshot,pickRegion=selectRegion}){
+    super();Object.assign(this,{BrowserWindow,ipcMain,desktopCapturer,screen,clipboard,nativeImage,shell,pictures,videos,annotations,monitorAccess,dialog,getWindow,captureContext,neutralWindow,withCaptureUI,now,clock,captureImage,composeImage,pickRegion});
     this.status='idle';this.elapsed=0;this.bytes=0;this.pending=new Map();this.tail=Promise.resolve();
     const authorize=event=>{if(event.sender!==this.worker?.webContents||event.senderFrame!==event.sender.mainFrame)throw Error('Untrusted screen recorder');};
     ipcMain.handle('screen-recorder-chunk',async(event,value)=>{
@@ -43,7 +43,13 @@ class ScreenCapture extends EventEmitter{
     ipcMain.on('screen-recorder-failure',(event,message)=>{try{authorize(event);}catch{return;}void this.fail(Error(String(message).slice(0,500)));});
   }
   get active(){return ['starting','recording','paused','stopping'].includes(this.status);}
-  snapshot(){const now=this.now();return {status:this.status,elapsedMs:this.elapsed+(this.status==='recording'?now-this.segment:0),capturedAt:now,bytes:this.bytes,savedPath:this.lastSaved||null,screenshotPath:this.lastScreenshot||null,error:this.error||null};}
+  elapsedTime(){return this.elapsed+(this.status==='recording'?this.clock()-this.segment:0);}
+  syncTimer({elapsedMs}={}){
+    if(!Number.isFinite(elapsedMs)||elapsedMs<0)throw Error('Screen recorder returned an invalid elapsed time.');
+    this.elapsed=elapsedMs;
+    this.segment=this.clock();
+  }
+  snapshot(){return {status:this.status,elapsedMs:this.elapsedTime(),capturedAt:this.now(),bytes:this.bytes,savedPath:this.lastSaved||null,screenshotPath:this.lastScreenshot||null,error:this.error||null};}
   publish(){const state=this.snapshot();this.emit('change',state);return state;}
   match(text){return captureCommand(text,{recording:this.active});}
   async source(displayId){
@@ -164,23 +170,24 @@ class ScreenCapture extends EventEmitter{
         await fs.mkdir(this.videos,{recursive:true});
         this.output=path.join(this.videos,this.filename('Screen recording','mp4'));this.partial=this.output+'.partial';
         this.file=await fs.open(this.partial,'wx');await this.makeWorker();
-        await this.request('start',{sourceId:source.id,width:Math.round(display.size.width*(display.scaleFactor||1)),height:Math.round(display.size.height*(display.scaleFactor||1))});
+        this.syncTimer(await this.request('start',{sourceId:source.id,width:Math.round(display.size.width*(display.scaleFactor||1)),height:Math.round(display.size.height*(display.scaleFactor||1))}));
         await this.validateSource(selection);
-        this.segment=this.now();this.status='recording';this.publish();return {reply:'Screen recording started.',confirmation:'Done.'};
+        this.status='recording';this.publish();return {reply:'Screen recording started.',confirmation:'Done.'};
       }catch(error){await this.fail(error);throw error;}
     }
     if(action==='pause'||action==='resume'){
       if(!['recording','paused'].includes(this.status))return {reply:'No screen recording is active.'};
       const desired=action==='pause'?'paused':'recording';if(this.status===desired)return {reply:action==='pause'?'Screen recording is already paused.':'Screen recording is already running.'};
-      try{await this.request(action);if(action==='pause')this.elapsed+=this.now()-this.segment;else this.segment=this.now();this.status=desired;this.publish();return {reply:action==='pause'?'Screen recording paused.':'Screen recording resumed.',confirmation:action==='pause'?'Paused.':'Done.'};}
+      try{this.syncTimer(await this.request(action));this.status=desired;this.publish();return {reply:action==='pause'?'Screen recording paused.':'Screen recording resumed.',confirmation:action==='pause'?'Paused.':'Done.'};}
       catch(error){await this.fail(error);throw error;}
     }
     if(action==='stop'){
       if(!['recording','paused'].includes(this.status))return {reply:'No screen recording is active.'};
-      if(this.status==='recording')this.elapsed+=this.now()-this.segment;this.status='stopping';this.publish();
+      this.elapsed=this.elapsedTime();this.status='stopping';this.publish();
       try{
-        await this.request('stop');await this.file.sync();await this.file.close();this.file=null;
+        const timing=await this.request('stop');await this.file.sync();await this.file.close();this.file=null;
         if(!this.bytes)throw Error('The recording contained no video.');
+        this.syncTimer(timing);
         await finalizeMp4(this.partial);
         await fs.rename(this.partial,this.output);this.lastSaved=this.output;this.status='saved';this.destroyWorker();this.publish();
         return {path:this.lastSaved,reply:'Screen recording saved.',confirmation:'Done.'};
