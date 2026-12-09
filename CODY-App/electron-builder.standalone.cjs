@@ -2,8 +2,9 @@
 const path=require('node:path');
 const root=__dirname;
 const version=require('./frontend/original-cody/package.json').version;
+const electronVersion=require('./package-lock.json').packages['node_modules/electron'].version;
 module.exports={
- appId:'uk.cody.integrated',productName:'C.O.D.Y',electronVersion:'38.8.6',asar:true,concurrency:{jobs:1},
+ appId:'uk.cody.integrated',productName:'C.O.D.Y',electronVersion,asar:true,concurrency:{jobs:1},
  publish:{provider:'github',owner:'JNathan34',repo:'C.O.D.Y',releaseType:'draft'},
  directories:{app:path.join(root,'build/standalone-app'),buildResources:path.join(root,'build/installer'),output:path.join(root,'dist','standalone-'+version)},
  files:['src/**/*','assets/**/*','windows/**/*','ui/**/*','node_modules/**/*','package.json','!**/tests/**/*'],

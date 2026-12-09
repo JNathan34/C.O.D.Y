@@ -13,7 +13,7 @@
     "release:checksums": "node tools/release-checksums.cjs"
   },
   "devDependencies": {
-    "electron": "^38.0.0",
+    "electron": "45.6.2",
     "electron-builder": "^26.0.12",
     "esbuild": "0.25.0",
     "resedit": "1.7.2",

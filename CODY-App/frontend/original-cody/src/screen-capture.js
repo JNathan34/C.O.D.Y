@@ -133,7 +133,7 @@ class ScreenCapture extends EventEmitter{
     await fs.mkdir(this.pictures,{recursive:true});let file=path.join(this.pictures,this.filename(annotated?'Annotated Screenshot':'Screenshot','png'));
     if(annotated&&this.dialog){const owner=this.getWindow(),options={title:'Save annotated screenshot',defaultPath:file,filters:[{name:'PNG image',extensions:['png']}],properties:['createDirectory','showOverwriteConfirmation']};const chosen=await (owner&&!owner.isDestroyed()?this.dialog.showSaveDialog(owner,options):this.dialog.showSaveDialog(options));if(chosen.canceled||!chosen.filePath)return {cancelled:true,reply:'Screenshot cancelled. Your drawing is still active.'};file=chosen.filePath;if(!/\.png$/i.test(file))file+='.png';}
     await fs.writeFile(file,png,{flag:'wx'});this.lastScreenshot=file;
-    let copied=false;try{if(this.clipboard){this.clipboard.writeImage(image);copied=true;}}catch{}
+    let copied=false;try{if(this.clipboard){await this.clipboard.writeImage(image);copied=true;}}catch{}
     this.publish();return {path:file,reply:`${annotated?'Annotated screenshot':'Screenshot'} saved${copied?' and copied to the clipboard':''}: ${file}`,confirmation:'Done.',annotated};
   }
   execute(action,options={}){
@@ -149,8 +149,10 @@ class ScreenCapture extends EventEmitter{
   }
   async makeWorker(){
     this.worker=new this.BrowserWindow({show:false,width:320,height:180,webPreferences:{preload:path.join(__dirname,'screen-recorder','preload.js'),contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false,partition:'cody-screen-recorder'}});
-    this.worker.webContents.session.setPermissionRequestHandler((wc,permission,callback)=>callback(wc===this.worker?.webContents&&permission==='media'));
-    this.worker.webContents.session.setPermissionCheckHandler((wc,permission)=>wc===this.worker?.webContents&&permission==='media');
+    const workerContents=this.worker.webContents;
+    const allowDisplay=(contents,permission)=>contents===workerContents&&permission==='display-capture';
+    workerContents.session.setPermissionRequestHandler((contents,permission,callback)=>callback(allowDisplay(contents,permission)));
+    workerContents.session.setPermissionCheckHandler(allowDisplay);
     this.worker.webContents.setWindowOpenHandler(()=>({action:'deny'}));this.worker.webContents.on('will-navigate',event=>event.preventDefault());
     this.worker.webContents.on('render-process-gone',()=>{if(this.active)void this.fail(Error('Screen recorder stopped unexpectedly.'));});
     await this.worker.loadFile(path.join(__dirname,'screen-recorder','index.html'));

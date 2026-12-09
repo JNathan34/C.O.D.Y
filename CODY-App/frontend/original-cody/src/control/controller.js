@@ -294,8 +294,8 @@ class ComputerController {
         if(this.monitorAccess&&!this.monitorAccess.allowsPhysicalPoint(clean))throw Error(MONITOR_BLOCKED);
         result=await this.runner(windows.mouseMove(clean.x,clean.y));break;
       case 'mouse.click':result=await this.runner(windows.mouseClick(clean.button));break;
-      case 'clipboard.read':if(!this.clipboard)throw Error('Clipboard unavailable');result=this.clipboard.readText().slice(0,4096);break;
-      case 'clipboard.write':if(!this.clipboard)throw Error('Clipboard unavailable');this.clipboard.writeText(clean.text);result='Clipboard updated';break;
+      case 'clipboard.read':if(!this.clipboard)throw Error('Clipboard unavailable');result=(await this.clipboard.readText()).slice(0,4096);break;
+      case 'clipboard.write':if(!this.clipboard)throw Error('Clipboard unavailable');await this.clipboard.writeText(clean.text);result='Clipboard updated';break;
       case 'screen.list':{
         const service=this.captures?.screen||this.annotations?.screen||this.scene?.screen;if(!service)throw Error('Display information is unavailable');
         const main=this.monitorAccess?this.monitorAccess.primary():service.getPrimaryDisplay();
