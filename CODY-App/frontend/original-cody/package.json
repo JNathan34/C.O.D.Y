@@ -1,7 +1,7 @@
 {
   "name": "cody-integrated",
   "productName": "C.O.D.Y",
-  "version": "0.15.45-rc.2",
+  "version": "0.15.45-rc.3",
   "description": "C.O.D.Y. with its integrated AI, voice and drawing engine",
   "main": "src/main.js",
   "license": "MIT",
@@ -16,7 +16,7 @@
     "check": "node ../../tools/check-source.cjs"
   },
   "devDependencies": {
-    "electron": "45.6.2",
+    "electron": "43.9.2",
     "electron-builder": "^26.0.12",
     "esbuild": "0.25.0",
     "three": "0.178.0"

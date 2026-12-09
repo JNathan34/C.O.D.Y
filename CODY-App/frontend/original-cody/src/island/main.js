@@ -560,7 +560,7 @@ function setupIpc() {
   handle('island:update-settings',(_event,patch)=>updatePreferences(patch));
   handle('island:copy-code',(_event,text)=>{
     if(typeof text!=='string'||text.length>1000000)throw Error('Invalid code to copy.');
-    return clipboard.writeText(text);
+    clipboard.writeText(text);
   });
   on('island:set-state',(_event,next)=>setIslandState(next));
   on('island:picker-open',(_event,value)=>{pickerOpen=expanded&&value===true;});

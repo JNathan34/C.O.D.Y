@@ -1,5 +1,5 @@
 'use strict';
-const {app,BrowserWindow,ipcMain,dialog,shell,session,nativeTheme,Tray,nativeImage,clipboard,ClipboardItem,desktopCapturer,Notification} = require('electron');
+const {app,BrowserWindow,ipcMain,dialog,shell,session,nativeTheme,Tray,nativeImage,clipboard,desktopCapturer,Notification} = require('electron');
 const path = require('node:path');
 const branding=require('./branding');
 const {UpdateService,registerUpdateIpc}=require('./updates');
@@ -409,8 +409,7 @@ else app.whenReady().then(async()=>{
   controller.nativeKeyboard=(text,words)=>nativeEngine.request('keyboard-entry',{text,words});
   controller.typingSpeed=()=>island.preferences().typingSpeed;
   rps=new RockPaperScissors();rps.on("change",state=>{sendUI("rps-state",state);refreshIslandCards();});
-  screenCapture=new ScreenCapture({BrowserWindow,ipcMain,desktopCapturer,screen,nativeImage,shell,
-    clipboard:{writeImage:image=>clipboard.write([new ClipboardItem({'image/png':new Blob([image.toPNG()],{type:'image/png'})})])},dialog:{showSaveDialog:(...args)=>island.withFileDialog(()=>dialog.showSaveDialog(...args))},getWindow:()=>win,
+  screenCapture=new ScreenCapture({BrowserWindow,ipcMain,desktopCapturer,screen,clipboard,nativeImage,shell,dialog:{showSaveDialog:(...args)=>island.withFileDialog(()=>dialog.showSaveDialog(...args))},getWindow:()=>win,
     withCaptureUI:async action=>{island.setCaptureUIActive(true);try{return await action();}finally{island.setCaptureUIActive(false);}},
     captureContext:()=>nativeEngine.request('screenshot-context'),
     neutralWindow:async(window,enabled)=>{

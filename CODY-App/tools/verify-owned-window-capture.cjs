@@ -67,6 +67,8 @@ app.whenReady().then(async () => {
       'v.onerror=()=>{clearTimeout(timeout);reject(Error(v.error.message));};v.load();})'
     );
     assert.ok(decoded.width > 0 && decoded.height > 0 && decoded.duration > 1);
+    assert.ok(Math.abs(decoded.duration*1000-capture.snapshot().elapsedMs)<1500,
+      'saved playback duration must agree with the recording timer');
     console.log(JSON.stringify({ passed: true, screenshot: { width, height }, recording: decoded, elapsedMs: capture.snapshot().elapsedMs, bytes: video.length }));
   } catch (error) {
     console.error(error);

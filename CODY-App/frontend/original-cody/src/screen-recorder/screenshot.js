@@ -21,8 +21,8 @@ async function captureFrame(sourceId,width,height,crop){
 }
 async function captureScreenshot({BrowserWindow,sourceId,width,height,crop,timeoutMs=15000}){
  const window=new BrowserWindow({show:false,width:1,height:1,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false,partition:'cody-screenshot'}});
- const contents=window.webContents;
- contents.session.setPermissionRequestHandler((sender,permission,callback)=>callback(sender===contents&&permission==='display-capture'));
+ const pageUrl=require('node:url').pathToFileURL(path.join(__dirname,'screenshot.html')).href;
+ window.webContents.session.setPermissionRequestHandler((contents,permission,callback)=>callback(permission==='media'&&contents.getURL()===pageUrl));
  window.webContents.setWindowOpenHandler(()=>({action:'deny'}));window.webContents.on('will-navigate',event=>event.preventDefault());
  let timer;
  try{
