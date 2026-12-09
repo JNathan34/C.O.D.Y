@@ -544,10 +544,14 @@ internal sealed class Drawing3DAdapter
 		}
 	}
 
-	public IEnumerable<(byte[] Pixels, int Width, int Height, (double X, double Y, double Width, double Height) Box, Node Node)> Snapshots(double time)
+	public IEnumerable<(byte[] Pixels, int Width, int Height, (double X, double Y, double Width, double Height) Box, Node Node)> Snapshots(double time, Func<Node, bool>? include = null)
 	{
 		foreach (Figure value in stages.Values)
 		{
+			if (include != null && !include(value.Node))
+			{
+				continue;
+			}
 			byte[] item;
 			int width;
 			int height;

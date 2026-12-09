@@ -286,6 +286,9 @@ internal sealed class PinnedCards : IDisposable
 
 	public int Count => cards.Count;
 
+	internal IEnumerable<(string Title, CanvasRenderTarget Picture)> VisibleDrawings() =>
+		cards.Where(card => card.Window.IsShown).Select(card => (card.Title, card.Picture));
+
 	private double Scale => Math.Max(0.5, display?.Scale ?? 1.0);
 
 	private RectD WorkArea

@@ -1681,7 +1681,7 @@ internal sealed class ScreenPainter
 		cardDragNodes.Clear();
 	}
 
-	private IEnumerable<Node> OtherNodes(IEnumerable<int> keptUnits)
+	private IEnumerable<Node> OtherNodes(IEnumerable<int> keptUnits, bool includeGlows = false)
 	{
 		List<Node> list = NodesFor(keptUnits);
 		HashSet<Node> keptSet = new HashSet<Node>(list);
@@ -1694,7 +1694,8 @@ internal sealed class ScreenPainter
 			}
 		}
 		HashSet<Node> seen = new HashSet<Node>();
-		foreach (Node value in unitNodes.Values)
+		IEnumerable<Node> nodes = includeGlows ? unitNodes.Values.Concat(glowNodesByUnit.Values) : unitNodes.Values;
+		foreach (Node value in nodes)
 		{
 			if (value.Visual.IsVisible && value.Parent != null && !IsInsideKept(value) && seen.Add(value))
 			{
@@ -1768,9 +1769,10 @@ internal sealed class ScreenPainter
 		};
 	}
 
-	public CanvasRenderTarget RenderUnitsSnapshot(IEnumerable<int> keptUnits, double time, float pixelsPerUnit)
+	public CanvasRenderTarget RenderUnitsSnapshot(int[] keptUnits, double time, float pixelsPerUnit, Rect? viewport = null)
 	{
-		List<Node> list = (from n in OtherNodes(keptUnits)
+		var keptNodes = NodesFor(keptUnits).ToHashSet();
+		List<Node> list = (from n in OtherNodes(keptUnits, includeGlows: true)
 			where n.Visual.IsVisible
 			select n).ToList();
 		SpriteVisual spriteVisual = fullScreenBackdrop;
@@ -1781,7 +1783,7 @@ internal sealed class ScreenPainter
 				item.Visual.IsVisible = false;
 			}
 			fullScreenBackdrop = null;
-			return RenderSnapshot(time, pixelsPerUnit);
+			return RenderSnapshot(time, pixelsPerUnit, viewport: viewport, includeFigure: node => keptNodes.Contains(node));
 		}
 		finally
 		{
@@ -3020,9 +3022,12 @@ internal sealed class ScreenPainter
 		return 3.0 * (1.0 - num) * (1.0 - num) * num * (double)c.Y + 3.0 * (1.0 - num) * num * num * (double)c.W + num * num * num;
 	}
 
-	public CanvasRenderTarget RenderSnapshot(double time, float pixelsPerUnit, CanvasBitmap? background = null)
+	public CanvasRenderTarget RenderSnapshot(double time, float pixelsPerUnit, CanvasBitmap? background = null,
+		Rect? viewport = null, Func<Node, bool>? includeFigure = null)
 	{
-		Vector2 vector = canvasSize * pixelsPerUnit;
+		Vector2 vector = viewport is Rect area
+			? new Vector2((float)Math.Ceiling(area.Width * pixelsPerUnit), (float)Math.Ceiling(area.Height * pixelsPerUnit))
+			: canvasSize * pixelsPerUnit;
 		CanvasRenderTarget canvasRenderTarget = new CanvasRenderTarget(canvasDevice, Math.Max(1f, vector.X), Math.Max(1f, vector.Y), 96f);
 		using CanvasDrawingSession canvasDrawingSession = canvasRenderTarget.CreateDrawingSession();
 		canvasDrawingSession.Clear(Colors.Transparent);
@@ -3035,6 +3040,10 @@ internal sealed class ScreenPainter
 			return canvasRenderTarget;
 		}
 		Matrix3x2 matrix3x = Matrix3x2.CreateScale(pixelsPerUnit);
+		if (viewport is Rect crop)
+		{
+			matrix3x = Matrix3x2.CreateTranslation(-(float)crop.X, -(float)crop.Y) * matrix3x;
+		}
 		SpriteVisual spriteVisual = fullScreenBackdrop;
 		if ((object)spriteVisual != null)
 		{
@@ -3050,7 +3059,7 @@ internal sealed class ScreenPainter
 				DrawNode(canvasDrawingSession, child, matrix3x, time);
 			}
 		}
-		foreach (var (bytes, widthInPixels, heightInPixels, tuple2, node) in Figures?.Snapshots(time) ?? Enumerable.Empty<(byte[], int, int, (double, double, double, double), Node)>())
+		foreach (var (bytes, widthInPixels, heightInPixels, tuple2, node) in Figures?.Snapshots(time, includeFigure) ?? Enumerable.Empty<(byte[], int, int, (double, double, double, double), Node)>())
 		{
 			if (node.Visual.IsVisible || !(node.Visual.Opacity <= 0f))
 			{
@@ -3077,6 +3086,10 @@ internal sealed class ScreenPainter
 
 	private void DrawNode(CanvasDrawingSession session, Node node, Matrix3x2 parent, double time)
 	{
+		if (!node.Visual.IsVisible)
+		{
+			return;
+		}
 		if (node.Kind == NodeKind.MaskedContainer)
 		{
 			PenMask mask = node.Mask;

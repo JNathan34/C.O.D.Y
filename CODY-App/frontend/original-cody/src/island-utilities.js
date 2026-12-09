@@ -206,8 +206,17 @@ class IslandUtilities {
         case 'background-tasks':if(!this.tasks)throw Error('Background tasks are unavailable.');this.tasks.open();reply='Here are your background tasks.';confirmation='Here are your tasks.';break;
         case 'island-monitors':{const result=await this.monitors.execute(route.monitor);reply=result.reply;confirmation=result.confirmation;this.clearCard();break;}
         case 'screen-capture':{
-          const result=await this.capture.execute(route.command,route.captureOptions);reply=result.reply;confirmation=result.confirmation;
-          if(result.path)show({kind:'utility',text:['screenshot','annotated-screenshot'].includes(route.command)?'Screenshot saved':'Recording saved',detail:'Click to open',icon:'camera',captureKind:['screenshot','annotated-screenshot'].includes(route.command)?'screenshot':'recording'});
+          const options=route.command==='save-drawings'?{signal:context.signal}:route.captureOptions;
+          const result=await this.capture.execute(route.command,options);reply=result.reply;confirmation=result.confirmation;
+          if(route.command==='save-drawings'&&result.cancelled){
+            this.clearCard();
+            return {handled:true,cancelled:true,reply};
+          }
+          if(result.path){
+            const captureKind=route.command==='save-drawings'?'drawing':['screenshot','annotated-screenshot'].includes(route.command)?'screenshot':'recording';
+            const text=captureKind==='drawing'?(result.paths.length>1?'Drawings saved':'Drawing saved'):captureKind==='screenshot'?'Screenshot saved':'Recording saved';
+            show({kind:'utility',text,detail:'Show in folder',icon:'camera',captureKind});
+          }
           else this.clearCard();break;
         }
         case 'rps':{const state=this.rps.act(route.game);reply=state.message;confirmation=this.rps.confirmation(state);this.clearCard();break;}

@@ -75,6 +75,8 @@ Word formatting examples: “highlight selected text in yellow”, “set font t
 
 Ask for a screenshot or start a screen recording. Pause, resume and stop controls appear in the island. The C.O.D.Y interface is available to normal Windows screenshots and Snipping Tool captures. When C.O.D.Y takes its own screenshot, it hides its window briefly so the underlying document remains visible to the assistant. Recordings are saved as MP4 files. The 0.15.1 duration fix applies to new recordings; older recordings with incorrect metadata are not automatically rewritten.
 
+Ask C.O.D.Y. to **save my drawings** to open the drawing picker. Click a preview or hold **Ctrl** while clicking to select several, then choose **Save PNG** and a destination. Loose drawings have transparent backgrounds. Pop-up canvases are saved whole. Each selected item gets its own PNG. Ask for an **annotated screenshot** when you want the drawing and the screen behind it together.
+
 ## Updates
 
 Settings → Updates shows the installed version and checks the public GitHub release feed. Automatic checking is enabled by default. Downloads and installation wait for your button clicks. Finish active tasks, voice sessions and screen recordings before restarting to install.

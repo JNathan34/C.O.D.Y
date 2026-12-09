@@ -131,7 +131,7 @@ function installNativeIpc({ipcMain,engine,store,sendUI,getState,getWindow,utilit
   async function runUtility(operation,text,speak,route){
     operation.utility=true;
     operation.quietUtility=usesUtilityCard(route);
-    if(['whatsapp-draft','rgb.color'].includes(route?.action))operation.abort??=new AbortController();
+    if(['whatsapp-draft','rgb.color'].includes(route?.action)||route?.command==='save-drawings')operation.abort??=new AbortController();
     if(operation.voice&&route?.action==='text.proofread'&&!operation.proofreadTarget)throw Error('Click the text box, then hold your voice shortcut and say “spell check this”. The box must expose editable text.');
     if(operation.user?.attachments)delete operation.user.attachments;
     if(route?.command==='start'&&rps?.active){rps.close();await gameVoice.cancel();}
@@ -308,7 +308,7 @@ function installNativeIpc({ipcMain,engine,store,sendUI,getState,getWindow,utilit
     if(action==='start'&&rps?.active){rps.close();await gameVoice.cancel();}
     return capture.execute(action);
   });
-  handle('capture-reveal',kind=>{if(!['screenshot','recording'].includes(kind))throw Error('Invalid capture type.');return capture?.reveal(kind)||false;});
+  handle('capture-reveal',kind=>{if(!['drawing','screenshot','recording'].includes(kind))throw Error('Invalid capture type.');return capture?.reveal(kind)||false;});
   handle('rps-action',async value=>{
     if(active)throw Error('Finish the current request first.');
     if(!rps)throw Error('Game is unavailable.');

@@ -6,7 +6,7 @@ const {captureFrame}=require('../src/screen-recorder/screenshot');
 const displays=[{id:1,bounds:{x:-1000,y:0,width:1000,height:800},size:{width:1000,height:800},scaleFactor:1},{id:2,bounds:{x:0,y:0,width:1000,height:800},size:{width:1000,height:800},scaleFactor:1.5}];
 const mapped=displays.map((display,i)=>({display,bounds:i?{x:0,y:0,width:1500,height:1200}:display.bounds}));
 test('annotated save language selects a screen, document or region without swallowing compound requests',()=>{
- for(const [text,area]of [['Cody, save that drawing','screen'],['save this annotated window','window'],["take a screenshot of what you've drawn on this document",'window'],['save that drawing in a selected area','region'],['save this annotated region as a PNG','region'],['save that drawing on the full screen','screen']]){assert.equal(captureCommand(text),'annotated-screenshot',text);assert.equal(screenshotOptions(text).area,area);}
+ for(const [text,area]of [['Cody, save this annotated screen','screen'],['save this annotated window','window'],["take a screenshot of what you've drawn on this document",'window'],['save that drawing in a selected area','region'],['save this annotated region as a PNG','region'],['save that drawing on the full screen','screen']]){assert.equal(captureCommand(text),'annotated-screenshot',text);assert.equal(screenshotOptions(text).area,area);}
  for(const text of ['save that drawing and email it','delete that drawing','why did you save the drawing?','take a screenshot of my drawing and clear it'])assert.equal(captureCommand(text),null,text);
 });
 test('mixed DPI and negative monitor origins crop a spanning window in physical pixels',()=>{

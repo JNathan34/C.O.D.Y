@@ -2,9 +2,10 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
 const {ScreenCapture,captureCommand}=require('../src/screen-capture');
-test('explicit drawing save commands do not become ordinary screenshots or unrelated AI questions',()=>{
- for(const s of ['save that drawing','save this annotated screen as a picture','take a screenshot of my drawing'])
-  assert.equal(captureCommand(s),'annotated-screenshot',s);
+test('drawing commands open the picker and explicit annotated-screen requests keep their screenshot route',()=>{
+ for(const s of ['save that drawing','save all of my drawings as transparent PNGs','take a screenshot of my drawing','Could you save drawings please?','save the pop-up window'])
+  assert.equal(captureCommand(s),'save-drawings',s);
+ assert.equal(captureCommand('save this annotated screen as a picture'),'annotated-screenshot');
  assert.equal(captureCommand('take a screenshot'),'screenshot');
  assert.equal(captureCommand('clear the drawing'),null);
 });

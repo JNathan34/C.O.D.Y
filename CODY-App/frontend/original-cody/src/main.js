@@ -1,6 +1,7 @@
 'use strict';
 const {app,BrowserWindow,ipcMain,dialog,shell,session,nativeTheme,Tray,nativeImage,clipboard,desktopCapturer,Notification} = require('electron');
 const path = require('node:path');
+const fs = require('node:fs/promises');
 const branding=require('./branding');
 const {UpdateService,registerUpdateIpc}=require('./updates');
 let updates;
@@ -49,6 +50,7 @@ const {StickyNotes}=require('./sticky-notes/manager');
 let stickyNotes;
 const {RockPaperScissors}=require('./rock-paper-scissors');
 const {ScreenCapture}=require('./screen-capture');
+const {DrawingExport}=require('./drawing-export');
 const {MonitorAccess}=require('./monitor-access');
 const {IslandMonitors}=require('./island-monitors');
 const {BrightnessMonitor}=require('./brightness-monitor');
@@ -409,13 +411,29 @@ else app.whenReady().then(async()=>{
   controller.nativeKeyboard=(text,words)=>nativeEngine.request('keyboard-entry',{text,words});
   controller.typingSpeed=()=>island.preferences().typingSpeed;
   rps=new RockPaperScissors();rps.on("change",state=>{sendUI("rps-state",state);refreshIslandCards();});
-  screenCapture=new ScreenCapture({BrowserWindow,ipcMain,desktopCapturer,screen,clipboard,nativeImage,shell,dialog:{showSaveDialog:(...args)=>island.withFileDialog(()=>dialog.showSaveDialog(...args))},getWindow:()=>win,
+  const pictures=path.join(app.getPath('pictures'),'C.O.D.Y');
+  const captureDialog={
+    showSaveDialog:(...args)=>island.withFileDialog(()=>dialog.showSaveDialog(...args)),
+    showOpenDialog:(...args)=>island.withFileDialog(()=>dialog.showOpenDialog(...args)),
+  };
+  const neutralWindow=async(window,enabled,handle=window.getNativeWindowHandle().readBigUInt64LE().toString())=>{
+    if(enabled)await nativeEngine.request('text-client',{clientPid:process.pid,islandWindow:win.getNativeWindowHandle().readBigUInt64LE().toString()});
+    return nativeEngine.request('drawing-neutral-window',{window:handle,enabled});
+  };
+  const drawingExport=new DrawingExport({BrowserWindow,ipcMain,nativeImage,dialog:captureDialog,pictures,getWindow:()=>win,neutralWindow,
+    stageDrawings:token=>nativeEngine.request('drawing-export',{token}),
+    stageAdditionalDrawings:async(directory,index)=>{
+      const snapshots=await annotations.overlay.drawingSnapshots();
+      const sceneImage=await scene.adapter.drawingSnapshot();
+      if(sceneImage)snapshots.push({title:scene.name,isWindow:true,png:sceneImage});
+      for(const [offset,{png}] of snapshots.entries())await fs.writeFile(path.join(directory,(index+offset)+'.png'),png,{flag:'wx'});
+      return snapshots.map(({title,isWindow})=>({title,isWindow}));
+    },
+  });
+  screenCapture=new ScreenCapture({BrowserWindow,ipcMain,desktopCapturer,screen,clipboard,nativeImage,shell,dialog:captureDialog,getWindow:()=>win,drawingExport,
     withCaptureUI:async action=>{island.setCaptureUIActive(true);try{return await action();}finally{island.setCaptureUIActive(false);}},
     captureContext:()=>nativeEngine.request('screenshot-context'),
-    neutralWindow:async(window,enabled)=>{
-      if(enabled)await nativeEngine.request('text-client',{clientPid:process.pid,islandWindow:win.getNativeWindowHandle().readBigUInt64LE().toString()});
-      return nativeEngine.request('drawing-neutral-window',{window:window.getNativeWindowHandle().readBigUInt64LE().toString(),enabled});
-    },pictures:path.join(app.getPath('pictures'),'C.O.D.Y'),videos:path.join(app.getPath('videos'),'C.O.D.Y'),annotations,monitorAccess});
+    neutralWindow,pictures,videos:path.join(app.getPath('videos'),'C.O.D.Y'),annotations,monitorAccess});
   controller.captureDisplay=id=>screenCapture.frameSource(id);
   let lastSavedCapture=null;screenCapture.on('change',state=>{sendUI('capture-state',state);refreshIslandCards();if(state.status==='starting')island.collapse();if(state.status==='saved'&&state.savedPath!==lastSavedCapture){lastSavedCapture=state.savedPath;showQuickCard({kind:'utility',text:'Recording saved',detail:'Click to open',icon:'camera',captureKind:'recording'});}if(state.status==='error')showQuickCard({kind:'utility',text:'Recording error',detail:state.error,icon:'circle-alert'});});
   const frameLayout=require('./native-layout').nativeLayout({packaged:app.isPackaged,resourcesPath:process.resourcesPath,userData:app.getPath('userData')});

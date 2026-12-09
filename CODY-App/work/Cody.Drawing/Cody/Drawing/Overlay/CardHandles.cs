@@ -796,7 +796,7 @@ internal sealed class CardHandles : IDisposable
 		CanvasRenderTarget canvasRenderTarget;
 		try
 		{
-			using CanvasRenderTarget image = painter.RenderSnapshot(DrawingThread.Now, (float)pixelsPerUnit);
+			using CanvasRenderTarget image = painter.RenderUnitsSnapshot(card.Units, DrawingThread.Now, (float)pixelsPerUnit);
 			canvasRenderTarget = new CanvasRenderTarget(CanvasDevice.GetSharedDevice(), (float)Math.Ceiling(rectD2.Width * pixelsPerUnit), (float)Math.Ceiling(rectD2.Height * pixelsPerUnit), 96f);
 			using CanvasDrawingSession canvasDrawingSession = canvasRenderTarget.CreateDrawingSession();
 			canvasDrawingSession.Clear(Colors.Transparent);

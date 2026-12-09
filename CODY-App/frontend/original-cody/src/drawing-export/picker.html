@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Save drawings</title>
+  <link rel="stylesheet" href="picker.css">
+  <script src="renderer.js" defer></script>
+</head>
+<body>
+  <header>
+    <h1>Pick the drawings to save</h1>
+    <p>Click one drawing or hold Ctrl and click to select several.</p>
+  </header>
+  <main id="drawings" aria-label="Available drawings"></main>
+  <footer>
+    <span id="count" role="status">0 selected</span>
+    <button id="cancel" type="button">Cancel</button>
+    <button id="save" type="button" disabled>Save PNG</button>
+  </footer>
+</body>
+</html>

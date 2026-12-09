@@ -54,6 +54,13 @@ class SceneWindow extends EventEmitter{
   };
   const pending=this.queue.then(run);this.queue=pending.catch(()=>{});return pending;
  }
+ async drawingSnapshot(){
+  await this.queue;
+  const window=this.window;
+  if(!window||window.isDestroyed()||!window.isVisible())return null;
+  const image=await window.webContents.capturePage();
+  return image.isEmpty()?null:image.toPNG();
+ }
  reset(){this.generation++;this.appliedPlacement=undefined;this.readyReject?.(Error('renderer_unavailable: 3D scene reset'));for(const entry of this.pending.values()){clearTimeout(entry.timer);entry.reject(Error('renderer_unavailable: 3D scene reset'));}this.pending.clear();const window=this.window;this.window=null;if(window&&!window.isDestroyed()){window.hide();window.destroy();}}
  close(){this.reset();this.ipcMain.removeListener('scene:ready',this.readyListener);this.ipcMain.removeListener('scene:ack',this.ackListener);this.ipcMain.removeListener('scene:changed',this.changedListener);}
 }

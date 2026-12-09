@@ -263,6 +263,7 @@ internal sealed class NativeEngine : IDisposable
 				case "isFinished":
 				case "lineLength":
 				case "cards":
+				case "codyLooseDrawings":
 				case "clear":
 				case "state":
 				case "setPieces":
@@ -426,10 +427,20 @@ internal sealed class NativeEngine : IDisposable
 		}
 	}
 
-	public List<DraggableCard> DraggableCards()
+	public int[][] LooseDrawingUnits()
+	{
+		string? json = AsString(Call("codyLooseDrawings"));
+		return json == null ? Array.Empty<int[]>() : JsonSerializer.Deserialize<int[][]>(json) ?? Array.Empty<int[]>();
+	}
+
+	public List<DraggableCard> DraggableCards() => ReadCards(separateWindows: false);
+
+	internal List<DraggableCard> DrawingCardsForExport() => ReadCards(separateWindows: true);
+
+	private List<DraggableCard> ReadCards(bool separateWindows)
 	{
 		List<DraggableCard> list = new List<DraggableCard>();
-		string text = AsString(Call("cards"));
+		string text = AsString(Call("cards", separateWindows));
 		if (text == null)
 		{
 			return list;

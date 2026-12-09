@@ -12,12 +12,12 @@ function screenshotOptions(input){
 }
 function captureCommand(input,{recording=false}={}){
   const text=commandText(input).toLowerCase().replace(/[’']/g,'').replace(/[-,]/g,' ').replace(/\s+/g,' ').trim();
+  if(/^(?:(?:save|export) (?:(?:all (?:of )?|each ))?(?:this |that |these |the |my )?(?:drawings?|annotations?|(?:drawing )?canva(?:s|ses)|pop ?ups?(?: windows?)?)|take (?:a )?screenshot of (?:(?:what youve|what you have) drawn|(?:this |that |the |my )?drawings?))(?: on (?:my |the )?screen)?(?: as (?:a )?(?:transparent )?(?:pictures?|pngs?|images?))?$/.test(text))return 'save-drawings';
   if(/^(?:save|capture|take|grab)\b/.test(text)&&/\b(?:annotated|drawing|annotations|drawn)\b/.test(text)){
     if(/^(?:save|capture|grab) (?:this |the |my )?annotated (?:window|document|pdf|region|selected area)(?: as (?:a )?(?:picture|png|image))?$/.test(text))return 'annotated-screenshot';
     const stripped=text.replace(/\b(?:of |on |from |in )?(?:this |that |the |my |a )?(?:current |active )?(?:window|document|pdf|selected area|(?:selected )?region|full screen)\b/g,'').replace(/\s+/g,' ').trim();
     if(/^(?:save (?:that|this|the|my) (?:drawing|annotations?)(?: as (?:a )?(?:picture|png|image))?|(?:save|capture|grab) (?:this |the |my )?annotated (?:screen|screenshot|picture)(?: as (?:a )?(?:picture|png|image))?|take (?:a )?screenshot of (?:(?:what youve|what you have) drawn|(?:that|this|the|my) drawing))$/.test(stripped))return 'annotated-screenshot';
   }
-  if(/^(?:save (?:that|this|the|my) (?:drawing|annotation)|save (?:this|the) annotated (?:screen|screenshot|picture)(?: as (?:a )?picture)?|take (?:a )?screenshot of (?:that|the|my) drawing|capture (?:the|my) annotated screen)$/.test(text))return 'annotated-screenshot';
   if(/^(?:(?:take|capture|save|grab|make) )?(?:a |the )?(?:screenshot|screen shot|screen capture)(?: (?:of )?(?:my |the )?screen)?$/.test(text)||/^(?:take|capture|save|grab) (?:a )?(?:picture|photo) of (?:my |the )?screen$/.test(text))return 'screenshot';
   if(/^(?:capture|screenshot) (?:my|the) screen$/.test(text))return 'screenshot';
   if(/^(?:(?:start|begin) (?:a |the )?)?(?:screen recording|recording (?:my |the )?screen)$/.test(text)||/^record (?:my |the )?screen$/.test(text))return 'start';
@@ -27,8 +27,8 @@ function captureCommand(input,{recording=false}={}){
   return null;
 }
 class ScreenCapture extends EventEmitter{
-  constructor({BrowserWindow,ipcMain,desktopCapturer,screen,clipboard,nativeImage,shell,pictures,videos,annotations,monitorAccess,dialog,getWindow=()=>null,captureContext,neutralWindow,withCaptureUI=action=>action(),now=Date.now,clock=()=>performance.now(),captureImage=captureScreenshot,composeImage=composeScreenshot,pickRegion=selectRegion}){
-    super();Object.assign(this,{BrowserWindow,ipcMain,desktopCapturer,screen,clipboard,nativeImage,shell,pictures,videos,annotations,monitorAccess,dialog,getWindow,captureContext,neutralWindow,withCaptureUI,now,clock,captureImage,composeImage,pickRegion});
+  constructor({BrowserWindow,ipcMain,desktopCapturer,screen,clipboard,nativeImage,shell,pictures,videos,annotations,monitorAccess,dialog,getWindow=()=>null,captureContext,neutralWindow,drawingExport,withCaptureUI=action=>action(),now=Date.now,clock=()=>performance.now(),captureImage=captureScreenshot,composeImage=composeScreenshot,pickRegion=selectRegion}){
+    super();Object.assign(this,{BrowserWindow,ipcMain,desktopCapturer,screen,clipboard,nativeImage,shell,pictures,videos,annotations,monitorAccess,dialog,getWindow,captureContext,neutralWindow,drawingExport,withCaptureUI,now,clock,captureImage,composeImage,pickRegion});
     this.status='idle';this.elapsed=0;this.bytes=0;this.pending=new Map();this.tail=Promise.resolve();
     const authorize=event=>{if(event.sender!==this.worker?.webContents||event.senderFrame!==event.sender.mainFrame)throw Error('Untrusted screen recorder');};
     ipcMain.handle('screen-recorder-chunk',async(event,value)=>{
@@ -144,6 +144,7 @@ class ScreenCapture extends EventEmitter{
   }
   execute(action,options={}){
     if(action==='screenshot')return this.screenshot();
+    if(action==='save-drawings')return this.saveDrawings(options.signal);
     if(action==='annotated-screenshot'){const operation=this.tail.then(()=>this.withCaptureUI(()=>this.screenshot({...options,annotated:true})));this.tail=operation.catch(()=>{});return operation;}
     const operation=this.tail.then(()=>this.perform(action));this.tail=operation.catch(()=>{});return operation;
   }
@@ -204,6 +205,12 @@ class ScreenCapture extends EventEmitter{
     if(this.partial){if(this.bytes&&!discard)await fs.rename(this.partial,this.output.replace(/\.mp4$/i,'.partial.mp4')).catch(()=>{});else await fs.unlink(this.partial).catch(()=>{});}
     this.publish();
   }
-  reveal(kind){const file=kind==='screenshot'?this.lastScreenshot:this.lastSaved;if(!file)return false;this.shell.showItemInFolder(file);return true;}
+  async saveDrawings(signal){
+    if(!this.drawingExport)throw Error('Drawing export is unavailable.');
+    const result=await this.drawingExport.run(signal);
+    if(result.path)this.lastDrawing=result.path;
+    return result;
+  }
+  reveal(kind){const file=kind==='drawing'?this.lastDrawing:kind==='screenshot'?this.lastScreenshot:this.lastSaved;if(!file)return false;this.shell.showItemInFolder(file);return true;}
 }
 module.exports={ScreenCapture,captureCommand,screenshotOptions};

@@ -68,6 +68,17 @@ class AnnotationOverlay extends EventEmitter{
   };
   const pending=this.queue.then(run);this.queue=pending.catch(()=>{});return pending;
  }
+ async drawingSnapshots(){
+  await this.queue;
+  const entry=[...this.windows.values()].find(({window})=>!window.isDestroyed()&&window.isVisible());
+  if(!entry)return [];
+  const images=await entry.window.webContents.executeJavaScript('window.snapshotVisibleDrawings()');
+  return images.map(({title,isWindow,url})=>{
+   const prefix='data:image/png;base64,';
+   if(!url.startsWith(prefix))throw Error('A screen annotation could not be rendered as PNG.');
+   return {title,isWindow,png:Buffer.from(url.slice(prefix.length),'base64')};
+  });
+ }
  reset(){
   this.generation++;this.lastScene=[];
   for(const pending of this.pending.values()){clearTimeout(pending.timer);pending.reject(Error('Annotation overlay cancelled'));}this.pending.clear();

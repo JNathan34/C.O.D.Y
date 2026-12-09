@@ -17,6 +17,7 @@ using HeyClicky.Drawing.Painter;
 using HeyClicky.Drawing3D;
 using Microsoft.Graphics.Canvas;
 using Microsoft.UI.Dispatching;
+using Windows.Foundation;
 using Windows.Graphics;
 using Windows.Storage.Streams;
 using Windows.UI.Composition;
@@ -1161,6 +1162,81 @@ public sealed class ScreenDrawingCanvas : IScreenDrawingCanvas, IDisposable
 	public byte[]? RenderDrawingPng(double? atTime = null, double pixelsPerUnit = 1.0, bool overScreenshot = true, bool includeButtons = false)
 	{
 		return OnDrawingThread(() => RenderDrawing(atTime, pixelsPerUnit, overScreenshot ? screenshotJpeg : null, includeButtons, asJpeg: false), null);
+	}
+
+	public sealed record DrawingExport(string Title, bool IsWindow);
+
+	public IReadOnlyList<DrawingExport>? StageDrawingExports(string directory, int firstIndex, bool includeInk)
+	{
+		return OnDrawingThread<IReadOnlyList<DrawingExport>?>(() =>
+		{
+			var exports = new List<DrawingExport>();
+			void Write(CanvasRenderTarget image, string title, bool isWindow)
+			{
+				string file = Path.Combine(directory, $"{firstIndex + exports.Count}.png");
+				if (WriteCroppedDrawing(image, file))
+				{
+					exports.Add(new DrawingExport(title, isWindow));
+				}
+			}
+
+			if (includeInk && isShowing && overlay.IsShown && canvasSize.X > 0f)
+			{
+				double time = DrawingThread.Now;
+				float scale = overlay.BoundsPx.Width / canvasSize.X;
+				foreach (int[] units in engine.LooseDrawingUnits())
+				{
+					using var image = painter.RenderUnitsSnapshot(units, time, scale);
+					Write(image, "", false);
+				}
+				foreach (var card in engine.DrawingCardsForExport().Where(card => card.Units.Length > 0))
+				{
+					RectD box = card.Window?.Box ?? card.Box;
+					double padding = 32 / Math.Max(painter.PointsPerUnit, 0.1);
+					var region = new Rect(box.X - padding, box.Y - padding, box.Width + 2 * padding, box.Height + 2 * padding);
+					using var image = painter.RenderUnitsSnapshot(card.Units, time, scale, region);
+					Write(image, card.Window?.Title ?? "", card.Window != null);
+				}
+			}
+
+			if (pinnedCards != null)
+			{
+				foreach (var (title, picture) in pinnedCards.VisibleDrawings()) Write(picture, title, true);
+			}
+			return exports;
+		}, null);
+	}
+
+	private static bool WriteCroppedDrawing(CanvasRenderTarget image, string file)
+	{
+		int width = (int)image.SizeInPixels.Width;
+		int height = (int)image.SizeInPixels.Height;
+		byte[] pixels = image.GetPixelBytes();
+		int left = width, top = height, right = -1, bottom = -1;
+		for (int y = 0; y < height; y++)
+		{
+			for (int x = 0; x < width; x++)
+			{
+				if (pixels[(y * width + x) * 4 + 3] == 0) continue;
+				left = Math.Min(left, x);
+				top = Math.Min(top, y);
+				right = Math.Max(right, x);
+				bottom = y;
+			}
+		}
+		if (right < left) return false;
+
+		const int margin = 4;
+		int cropWidth = right - left + 1, cropHeight = bottom - top + 1;
+		using var cropped = new CanvasRenderTarget(image.Device, cropWidth + 2 * margin, cropHeight + 2 * margin, 96f);
+		using (var drawing = cropped.CreateDrawingSession())
+		{
+			drawing.Clear(Microsoft.UI.Colors.Transparent);
+			drawing.DrawImage(image, new Rect(margin, margin, cropWidth, cropHeight), new Rect(left, top, cropWidth, cropHeight));
+		}
+		using var stream = new FileStream(file, FileMode.CreateNew, FileAccess.ReadWrite);
+		cropped.SaveAsync(stream.AsRandomAccessStream(), CanvasBitmapFileFormat.Png).AsTask().GetAwaiter().GetResult();
+		return true;
 	}
 
 	public ScreenCaptureFrame? CaptureDrawingForModel(ScreenCaptureFrame capture)

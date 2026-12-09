@@ -1,6 +1,6 @@
 'use strict';
 (()=>{
- const svg=document.getElementById('scene'),namespace='http://www.w3.org/2000/svg',nodes=new Map();let latest=0;
+ const svg=document.getElementById('scene'),namespace='http://www.w3.org/2000/svg',nodes=new Map();let latest=0,shapes=[];
  function element(tag,attributes={}){const node=document.createElementNS(namespace,tag);for(const [key,value]of Object.entries(attributes))node.setAttribute(key,String(value));return node;}
  function path(shape){
   if(shape.kind==='path')return shape.points.map((point,index)=>(index?'L':'M')+point.x+' '+point.y).join(' ');
@@ -76,7 +76,8 @@
   try{
    if(!Number.isSafeInteger(revision)||!message.display?.bounds||!Array.isArray(message.shapes)||message.shapes.length>120)throw Error('Invalid annotation scene');
    const bounds=message.display.bounds;window.sceneDisplay=bounds;svg.setAttribute('viewBox',`${bounds.x} ${bounds.y} ${bounds.width} ${bounds.height}`);
-   const ids=new Set(message.shapes.map(shape=>shape.id));for(const [id,entry]of nodes)if(!ids.has(id)){entry.node.remove();nodes.delete(id);}
+   shapes=message.shapes;
+   const ids=new Set(shapes.map(shape=>shape.id));for(const [id,entry]of nodes)if(!ids.has(id)){entry.node.remove();nodes.delete(id);}
    for(const shape of message.shapes){
     const {removing,waitingForSpeech,paused,opacity,glowIntensity,animationMs,...geometry}=shape;
     const key=JSON.stringify(geometry);
@@ -100,5 +101,49 @@
    window.annotationOverlay.acknowledge({revision,ids:[...ids]});
   }catch(error){svg.replaceChildren();nodes.clear();window.annotationOverlay.acknowledge({revision,error:String(error.message)});}
  });
+ window.snapshotVisibleDrawings=async ()=>{
+  const pictures=[];
+  for(const shape of shapes){
+   const original=nodes.get(shape.id)?.node;
+   if(!original||shape.waitingForSpeech||shape.removing||shape.kind==='spotlight'||shape.opacity<=0)continue;
+   const card=shape.kind==='card';
+   const bounds=card?shape:original.getBBox();
+   const pad=Math.ceil(4+shape.glowIntensity*16+(shape.strokeWidth||1));
+   const width=Math.ceil(bounds.width)+2*pad,height=Math.ceil(bounds.height)+2*pad;
+   const output=element('svg',{width,height,viewBox:[bounds.x-pad,bounds.y-pad,width,height].join(' ')});
+   const clone=original.cloneNode(true);
+   output.append(clone);
+   clone.style.opacity=shape.opacity;
+   clone.style.filter=getComputedStyle(original).filter;
+   for(const stroke of clone.querySelectorAll('.ink')){
+    stroke.setAttribute('fill','none');
+    stroke.setAttribute('stroke-linecap','round');
+    stroke.setAttribute('stroke-linejoin','round');
+   }
+   for(const text of clone.querySelectorAll('.caption')){
+    text.setAttribute('font-family','Segoe UI, sans-serif');
+    text.setAttribute('font-weight','600');
+   }
+   // SVG images use a separate, inert document. Finish the pen reveal in the
+   // copy and preserve all rendered paths, card chrome and text.
+   for(const node of clone.querySelectorAll('*')){
+    node.style.animation='none';
+    if(node.style.strokeDashoffset)node.style.strokeDashoffset='0';
+   }
+   const url=URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(output)],{type:'image/svg+xml'}));
+   try{
+    const image=new Image();
+    image.src=url;
+    await image.decode();
+    const canvas=document.createElement('canvas');
+    const scale=Math.min(devicePixelRatio||1,4096/width,4096/height);
+    canvas.width=Math.ceil(width*scale);
+    canvas.height=Math.ceil(height*scale);
+    canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
+    pictures.push({title:'',isWindow:card,url:canvas.toDataURL('image/png')});
+   }finally{URL.revokeObjectURL(url);}
+  }
+  return pictures;
+ };
  window.annotationOverlay.ready();
 })();

@@ -257,6 +257,7 @@ public static class CodyEngineBridge
                     case "legacy-shell-test":return host.Dock?.VerifyEngineShellHidden() ?? throw new InvalidOperationException("Task services are not ready.");
                     case "drawing-controls-state":return await CodyDrawingControls.Snapshot(host);
                     case "screenshot-context":return CodyScreenshot.Context();
+                    case "drawing-export":return CodyDrawingExports.Stage(host, Text("token"));
                     case "drawing-controls-test-drop":
                         if(!zoomFixture)throw new InvalidOperationException("Create the local drawing fixture first.");
                         return await CodyDrawingControls.CardDropForTest(host,request.TryGetProperty("dx",out var dropX)?dropX.GetDouble():0,request.TryGetProperty("dy",out var dropY)?dropY.GetDouble():0);
@@ -318,7 +319,9 @@ public static class CodyEngineBridge
                         else host.Real.Canvas.BeginProgram(testFrame,host.Services.Settings.CursorColorHex);
                         host.Real.Canvas.IsStreamingNarration=true;
                         bool testCard=command=="drawing-controls-test-card";
-                        var testDrawingFeed=host.Real.Canvas.Feed(testCard?"say('A test drawing.');paper(160,120,460,380,{title:'Drawing control test',board:'plain'});ring(220,220,100,100);say('Done.');":"say('No drawing in this response.');",false);
+                        var secondCard=request.TryGetProperty("overlap",out var overlap)&&overlap.ValueKind==JsonValueKind.True
+                            ?"paper(490,150,310,250,{title:'Second canvas',board:'plain'});":"";
+                        var testDrawingFeed=host.Real.Canvas.Feed(testCard?"say('A test drawing.');paper(160,120,460,380,{title:'Drawing control test',board:'plain'});ring(220,220,100,100);"+secondCard+"say('Done.');":"say('No drawing in this response.');",false);
                         for(int testLine=0;testLine<Math.Max(1,testDrawingFeed.Lines.Count);testLine++)host.Real.Canvas.ReleaseLine(testLine);
                         zoomFixture=true;return new{created=true,empty=!testCard,displayCount=emptyCaptures.Count};
                     case "model-zoom-test":return new{accepted=CodyModelZoom.WheelForTest(Text("handle"),request.GetProperty("delta").GetInt32())};
