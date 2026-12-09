@@ -143,7 +143,7 @@ Review paths are `CODY-App/dist/standalone-0.15.45-rc.4` for installers, manifes
 
 ## Individual drawing exports
 
-The review branch adds a local drawing picker. The Windows fixture at 200% scaling offered four native drawings, two overlapping canvases and an Electron annotation as seven separate choices. It verified Ctrl-click selection and deselection, separate PNG files with transparent ink backgrounds, a complete native canvas, a full Electron 3D window and cancellation. Rebuild the local engine and run `CODY-App/tools/verify-drawing-export.cjs` with Electron to reproduce. The stable GitHub build is still v0.15.45.
+The v0.15.46 review build adds a local drawing picker. The Windows fixture at 200% scaling offered four native drawings, two overlapping canvases and an Electron annotation as seven separate choices. It verified Ctrl-click selection and deselection, separate PNG files with transparent ink backgrounds, a complete native canvas, a full Electron 3D window and cancellation. Rebuild the local engine and run `CODY-App/tools/verify-drawing-export.cjs` with Electron to reproduce.
 
 ## Update progress
 
