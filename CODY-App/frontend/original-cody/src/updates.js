@@ -11,7 +11,7 @@ class UpdateService extends EventEmitter{
   updater(){
     if(this.client)return this.client;
     const client=this.createUpdater();
-    client.autoDownload=false;client.autoInstallOnAppQuit=false;
+    client.autoDownload=false;client.autoInstallOnAppQuit=false;client.autoRunAppAfterInstall=true;
     client.allowPrerelease=false;client.allowDowngrade=false;
     client.disableDifferentialDownload=false;
     client.on('checking-for-update',()=>this.set({status:'checking',error:null}));
@@ -44,7 +44,7 @@ class UpdateService extends EventEmitter{
     }
     if(this.installBlocked())return this.set({status:'ready',progress:100,error:'Finish the current task, voice session, or screen recording, then choose Update and restart.'});
     this.set({status:'installing',progress:100,error:null});
-    try{this.updater().quitAndInstall(true,true);}catch(error){this.failure(error);}
+    try{this.updater().quitAndInstall(false,true);}catch(error){this.failure(error);}
     return this.snapshot();
   }
   configure(enabled){

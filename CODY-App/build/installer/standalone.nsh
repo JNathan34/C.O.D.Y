@@ -1,13 +1,103 @@
 !include "WordFunc.nsh"
 
-!macro customInit
-  ; Older C.O.D.Y. updaters pass --updated without the silent flag.
+!ifndef BUILD_UNINSTALLER
+Var CodyUpdateLock
+
+!macro customInstallMode
   ${If} ${isUpdated}
-    SetSilent silent
+  ${AndIf} ${isForceRun}
+    ${If} $installMode == "all"
+      StrCpy $isForceMachineInstall "1"
+    ${Else}
+      StrCpy $isForceCurrentInstall "1"
+    ${EndIf}
   ${EndIf}
 !macroend
 
+!macro customInit
+  ${If} ${isUpdated}
+  ${AndIf} ${isForceRun}
+    ; The previous updater supplies /S. Show the progress page for it too.
+    SetSilent normal
+    ; For an all-users install, only the elevated installer holds the lock.
+    ${If} $installMode == "CurrentUser"
+    ${OrIf} ${UAC_IsAdmin}
+      ; Exclusive access with FILE_FLAG_DELETE_ON_CLOSE. Windows clears it even if Setup exits early.
+      System::Call 'kernel32::CreateFileW(w "$TEMP\cody-${APP_ID}-update.lock", i 0x40010000, i 0, p 0, i 2, i 0x04000102, p 0) p.r0'
+      ${If} $0 == -1
+        MessageBox MB_OK|MB_ICONEXCLAMATION "C.O.D.Y. Setup could not reserve the update. Close any other C.O.D.Y. Setup window and try again."
+        SetErrorLevel 2
+        Quit
+      ${EndIf}
+      StrCpy $CodyUpdateLock $0
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+!macro customPageAfterChangeDir
+  !define MUI_PAGE_CUSTOMFUNCTION_SHOW CodyShowUpdateProgress
+!macroend
+
+!macro customFinishPage
+  !define MUI_PAGE_CUSTOMFUNCTION_PRE CodySkipUpdateFinishPage
+  !ifndef HIDE_RUN_AFTER_FINISH
+    !define MUI_FINISHPAGE_RUN
+    !define MUI_FINISHPAGE_RUN_FUNCTION CodyStartAfterManualSetup
+  !endif
+  !insertmacro MUI_PAGE_FINISH
+!macroend
+
+!macro customHeader
+  Function CodyShowUpdateProgress
+    ${If} ${isUpdated}
+    ${AndIf} ${isForceRun}
+      SendMessage $HWNDPARENT ${WM_SETTEXT} 0 "STR:Updating C.O.D.Y."
+      !insertmacro MUI_HEADER_TEXT "Installing the C.O.D.Y. update" "C.O.D.Y. will reopen when Setup finishes."
+    ${EndIf}
+  FunctionEnd
+
+  Function CodySkipUpdateFinishPage
+    ${If} ${isUpdated}
+    ${AndIf} ${isForceRun}
+      Abort
+    ${EndIf}
+  FunctionEnd
+
+  Function CodyStartAfterManualSetup
+    ${StdUtils.ExecShellAsUser} $0 "$launchLink" "open" ""
+  FunctionEnd
+
+  Function .onInstSuccess
+    ${If} ${isUpdated}
+    ${AndIf} ${isForceRun}
+      !insertmacro MUI_HEADER_TEXT "C.O.D.Y. update installed" "Opening C.O.D.Y."
+      ${If} $CodyUpdateLock != ""
+        System::Call 'kernel32::CloseHandle(p $CodyUpdateLock)'
+      ${EndIf}
+      StrCpy $0 "error"
+      ${If} ${UAC_IsAdmin}
+        ${StdUtils.ExecShellAsUser} $0 "$launchLink" "open" "--updated"
+      ${Else}
+        ClearErrors
+        Exec '"$appExe" --updated'
+        ${IfNot} ${Errors}
+          StrCpy $0 "ok"
+        ${EndIf}
+      ${EndIf}
+      ${If} $0 != "ok"
+      ${AndIf} $0 != "fallback"
+        MessageBox MB_OK|MB_ICONINFORMATION "The update is installed. Open C.O.D.Y. from the Start menu."
+      ${EndIf}
+    ${EndIf}
+  FunctionEnd
+!macroend
+!endif
+
 !macro customInstall
+  ${If} ${isUpdated}
+  ${AndIf} ${isForceRun}
+    !insertmacro MUI_HEADER_TEXT "Finishing the C.O.D.Y. update" "Checking Windows components before reopening C.O.D.Y."
+  ${EndIf}
   InitPluginsDir
   DetailPrint "Preparing C.O.D.Y. engine prerequisites..."
   SetRegView 64
@@ -72,6 +162,10 @@
   WriteRegStr HKCU "Software\Classes\clicky" "URL Protocol" ""
   WriteRegStr HKCU "Software\Classes\clicky\DefaultIcon" "" '"$INSTDIR\C.O.D.Y.exe",0'
   WriteRegStr HKCU "Software\Classes\clicky\shell\open\command" "" '"$INSTDIR\C.O.D.Y.exe" "%1"'
+  ${If} ${isUpdated}
+  ${AndIf} ${isForceRun}
+    SetAutoClose true
+  ${EndIf}
 !macroend
 
 !macro customUnInstall

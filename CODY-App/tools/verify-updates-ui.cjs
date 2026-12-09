@@ -75,10 +75,18 @@ app.whenReady().then(async()=>{
     const layout=await evaluate('(()=>{const page=document.querySelector("[data-content=updates]"),button=document.getElementById("update-apply"),r=button.getBoundingClientRect();return {visible:!page.hidden,width:r.width,height:r.height,right:r.right,bottom:r.bottom,viewportWidth:innerWidth,viewportHeight:innerHeight,scroll:page.scrollWidth,client:page.clientWidth};})()');
     assert.ok(layout.visible&&layout.width>0&&layout.height>15&&layout.right<=layout.viewportWidth&&layout.bottom<=layout.viewportHeight&&layout.scroll<=layout.client);checks.push('update page and primary action fit inside window');
     await evaluate("$('update-apply').click()");
-    await until("!$('update-progress').hidden&&$('update-progress').value===43&&$('update-apply').hidden");
+    await until("!$('update-meter').hidden&&$('update-progress').value===43&&$('update-apply').hidden");
+    assert.equal(await evaluate("$('update-percent').textContent"),'43%');
+    for(const width of [1200, 720]){
+      win.setContentSize(width, 850);
+      await until("innerWidth==="+width);
+      const contained=await evaluate("(()=>{const meter=$('update-progress'),card=meter.closest('.update-card'),a=meter.getBoundingClientRect(),b=card.getBoundingClientRect();return card.contains($('update-status'))&&a.height>0&&a.left>b.left&&a.right<b.right&&a.top>b.top&&a.bottom<b.bottom;})()");
+      assert.ok(contained,'download progress fits inside the update card at '+width+'px');
+    }
     finishDownload();
-    await until("$('update-status').textContent.includes('reopen automatically')");
-    assert.deepEqual(installs,[[true,true]]);checks.push('one click shows download progress and runs silent install with restart');
+    await until("$('update-detail').textContent.includes('reopen automatically')");
+    assert.equal(await evaluate("$('update-progress').hasAttribute('value')"),false);
+    assert.deepEqual(installs,[[false,true]]);checks.push('the update card shows download progress, then hands off to visible Windows Setup');
     updates.set({status:'development',supported:false});await until('document.getElementById("update-check").disabled');checks.push('development UI explains unavailable installation');
     assert.deepEqual(errors,[]);console.log(JSON.stringify({passed:true,checks,layout}));
   }catch(error){console.error(error,errors);app.exitCode=1;}

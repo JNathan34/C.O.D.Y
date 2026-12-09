@@ -81,6 +81,8 @@ Ask C.O.D.Y. to **save my drawings** to open the drawing picker. Click a preview
 
 Settings → Updates shows the installed version and checks the public GitHub release feed. Automatic checking is enabled by default. Downloads and installation wait for your button clicks. Finish active tasks, voice sessions and screen recordings before restarting to install.
 
+The update card shows download progress. When C.O.D.Y. closes to install the update, follow the progress bar in **Updating C.O.D.Y.** Setup reopens C.O.D.Y. when it finishes. Opening this build during a future update directs you back to Setup.
+
 Older installations without the updater need one manual installation of 0.15.1 or later. The development copy does not install application updates. Existing conversations and settings remain under the CODY-Integrated Windows profile.
 
 ## Current limits

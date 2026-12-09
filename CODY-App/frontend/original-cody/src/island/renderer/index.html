@@ -474,14 +474,18 @@
             </div>
             <div class="settings-tab" data-content="updates" hidden>
               <h2>Updates</h2>
-              <h3 class="group-title">C.O.D.Y.</h3>
-              <div class="settings-group">
-                <div class="setting-row"><span><strong id="update-version">C.O.D.Y.</strong><small>Updates from GitHub Releases</small></span><button id="update-releases" class="light-action" type="button">Release notes</button></div>
-                <label class="setting-row"><span><strong>Check automatically</strong><small>Check on startup and every six hours.</small></span><input id="update-automatic" type="checkbox"></label>
-                <div class="setting-row"><span><strong id="update-status" role="status" aria-live="polite" tabindex="-1">Loading update status…</strong><small id="update-last-checked"></small></span><button id="update-check" class="light-action" type="button">Check for updates</button><button id="update-apply" class="light-action" type="button" hidden>Update and restart</button></div>
+              <div class="settings-group update-card">
+                <div class="setting-row"><span><strong id="update-status" role="status" tabindex="-1">Loading update status…</strong><small id="update-detail"></small></span><button id="update-check" class="light-action" type="button">Check for updates</button><button id="update-apply" class="light-action" type="button" hidden>Update and restart</button></div>
+                <div class="update-meter" id="update-meter" hidden>
+                  <div><label id="update-progress-label" for="update-progress">Downloading update</label><span id="update-percent"></span></div>
+                  <progress id="update-progress" max="100"></progress>
+                </div>
+                <div class="update-version-row"><span id="update-version">C.O.D.Y.</span><span id="update-last-checked"></span></div>
               </div>
-              <progress id="update-progress" max="100" value="0" aria-label="Update download progress" hidden></progress>
-              <p class="setting-help">C.O.D.Y. reopens automatically after installation. Your conversations and settings are kept.</p>
+              <div class="settings-group">
+                <label class="setting-row"><span><strong>Check automatically</strong><small>Check on startup and every six hours.</small></span><input id="update-automatic" type="checkbox"></label>
+                <div class="setting-row"><span><strong>Release notes</strong><small>See what changed in each version.</small></span><button id="update-releases" class="light-action" type="button">View release notes</button></div>
+              </div>
             </div>
             <div class="settings-tab" data-content="permissions" hidden>
               

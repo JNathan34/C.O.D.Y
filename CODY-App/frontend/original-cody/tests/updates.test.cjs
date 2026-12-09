@@ -9,14 +9,14 @@ function fixture(options={}){
   const service=new UpdateService({version:'0.15.0',packaged:true,platform:'win32',createUpdater:()=>client,...options});
   return {service,client,installs,calls:()=>({checks,downloads,installs:installs.length})};
 }
-test('one explicit update action downloads, silently installs and relaunches',async()=>{
+test('one explicit update action hands off to visible Setup and relaunches',async()=>{
   const {service,client,calls,installs}=fixture();await service.check();
   assert.equal(service.snapshot().status,'available');assert.equal(service.snapshot().availableVersion,'0.16.0');
-  assert.equal(client.autoDownload,false);assert.equal(client.autoInstallOnAppQuit,false);assert.equal(client.allowDowngrade,false);assert.equal(client.allowPrerelease,false);
+  assert.equal(client.autoDownload,false);assert.equal(client.autoInstallOnAppQuit,false);assert.equal(client.autoRunAppAfterInstall,true);assert.equal(client.allowDowngrade,false);assert.equal(client.allowPrerelease,false);
   assert.equal(client.disableDifferentialDownload,false);
   assert.deepEqual(calls(),{checks:1,downloads:0,installs:0});
   const result=await service.apply();assert.equal(result.status,'installing');assert.equal(result.progress,100);
-  assert.deepEqual(calls(),{checks:1,downloads:1,installs:1});assert.deepEqual(installs,[[true,true]]);
+  assert.deepEqual(calls(),{checks:1,downloads:1,installs:1});assert.deepEqual(installs,[[false,true]]);
 });
 test('development and non-Windows builds cannot replace the working copy',async()=>{
   for(const options of [{packaged:false},{platform:'linux'}]){

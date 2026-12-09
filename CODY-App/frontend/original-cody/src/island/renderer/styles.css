@@ -399,6 +399,18 @@ body.panel-open.settings-open .settings-view{grid-template-columns:193px minmax(
 .speed-options button:hover:not(.selected){background:#666}
 .light-action{border:1px solid #d6d6db;border-radius:25px;background:#ededf3;color:#28282c;padding:8px 16px;white-space:nowrap;font-size:12px;font-weight:600}
 .light-action:hover{background:white}
+.update-card .setting-row{border-bottom:0;flex-wrap:wrap}
+.update-card #update-status{font-size:calc(15px * var(--font-scale))}
+.update-card #update-detail{max-width:54ch}
+.update-meter{padding:0 17px 17px}
+.update-meter>div,.update-version-row{display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px 14px}
+.update-meter>div{margin-bottom:8px;color:#dedee7;font-size:calc(11px * var(--font-scale))}
+#update-percent{font-variant-numeric:tabular-nums}
+#update-progress{display:block;width:100%;height:8px;appearance:none;border:0;border-radius:8px;overflow:hidden}
+#update-progress::-webkit-progress-bar{background:#484850}
+#update-progress::-webkit-progress-value{background:var(--ui-accent)}
+#update-progress:indeterminate{appearance:auto;accent-color:var(--ui-accent)}
+.update-version-row{padding:10px 17px;border-top:1px solid #424247;background:#242426;color:#b8b8c2;font-size:calc(11px * var(--font-scale))}
 .range-control{width:195px;min-width:125px;display:flex;align-items:center;gap:12px}
 .range-control input{accent-color:var(--ui-accent);width:100%;min-width:0}
 .range-control output{min-width:36px;text-align:right;color:#eee;font-size:11px}

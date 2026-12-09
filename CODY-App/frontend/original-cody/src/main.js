@@ -1,5 +1,13 @@
 'use strict';
 const {app,BrowserWindow,ipcMain,dialog,shell,session,nativeTheme,Tray,nativeImage,clipboard,desktopCapturer,Notification} = require('electron');
+if(app.isPackaged&&process.platform==='win32'){
+  const {updateInstallInProgress,showRunningInstaller}=require('./update-install-lock');
+  if(updateInstallInProgress()){
+    showRunningInstaller();
+    app.exit(0);
+    return;
+  }
+}
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const branding=require('./branding');
@@ -629,7 +637,13 @@ else app.whenReady().then(async()=>{
   stopPushToTalk=startPushToTalk(value=>island.handleHotkey(value));
   app.on('activate',showMain);
 });
-app.on('second-instance',(_event,args)=>{pendingNativeLinks.push(...linksFromArgs(args));void deliverNativeLinks();if(singleInstance&&!args.includes('--background'))showMain();});
+app.on('second-instance',(_event,args)=>{
+  if(updates?.snapshot().status==='installing'){
+    require('./update-install-lock').showRunningInstaller();
+    return;
+  }
+  pendingNativeLinks.push(...linksFromArgs(args));void deliverNativeLinks();if(singleInstance&&!args.includes('--background'))showMain();
+});
 app.on('before-quit',event=>{if(screenCapture?.active&&!captureQuitReady){event.preventDefault();if(!captureQuitPending){captureQuitPending=true;void screenCapture.execute('stop').catch(error=>console.error(error)).finally(()=>{captureQuitReady=true;app.quit();});}return;}
   if(rgbLighting&&!rgbQuitReady){
     event.preventDefault();
