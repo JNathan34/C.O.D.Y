@@ -214,6 +214,8 @@
   island.backendConnected=true;island.managedChat=true;
   const note=text=>{$('integration-note').textContent=String(text||'');};
   const current=()=>app.data.chats.find(chat=>chat.id===app.data.activeChatId);
+  const drafts=new Map();
+  island.conversationId=()=>app.data.activeChatId;
   const displayText=text=>String(text||'').replace(/\r\n/g,'\n');
   app.mode='heyclicky';
   function renderHistory(){
@@ -226,23 +228,25 @@
     if(!list.children.length){const empty=document.createElement('p');empty.className='history-empty';empty.textContent=query?'No matching chats':'Your conversations will appear here.';list.append(empty);}
     $('history-new').disabled=app.busy;
   }
-  function renderMessages(){
+  function renderMessages({switched=false}={}){
+    const log=$('conversation'),scroll=log.scrollTop;
+    const follow=switched||log.scrollHeight-scroll-log.clientHeight<72;
     window.CODYAttachments?.resetPreviews();
     $('chat-messages').replaceChildren();$('empty-state').hidden=Boolean(current()?.messages?.length);
     for(const message of current()?.messages||[]){
-      const node=island.appendMessage(message.role,displayText(message.text)||'Thinking…',message.mention);node.dataset.messageId=message.id;
+      const node=island.appendMessage(message.role,displayText(message.text)||'Thinking…',message.mention,false);node.dataset.messageId=message.id;
       window.CODYAttachments?.decorateMessage(node,message,current().id);
       window.CODYMediaLookup?.decorate(node,message);
       void window.CODYWhatsAppDrafts?.decorate(node,message);
     }
-    const log=$('conversation');log.scrollTop=log.scrollHeight;
+    log.scrollTop=follow?log.scrollHeight:scroll;
     renderHistory();
   }
   function updateMessage(chatId,messageId,text,delta=false){
     const log=$('conversation');
     // Measure before replacing the text: a new spoken line can grow by more
     // than the follow threshold in one update.
-    const follow=log.scrollHeight-log.scrollTop-log.clientHeight<130;
+    const follow=log.scrollHeight-log.scrollTop-log.clientHeight<72;
     const message=app.data.chats.find(chat=>chat.id===chatId)?.messages.find(message=>message.id===messageId);
     if(message)message.text=delta?(message.text||'')+text:text;
     if(chatId!==app.data.activeChatId)return;
@@ -291,54 +295,73 @@
     sendingMessage=true;
     try{return await sendRequest(options);}finally{sendingMessage=false;}
   }
-  async function sendRequest({voice:voiceRequest=false,quickMessage,mention}={}){
+  async function sendRequest({text,mention}={}){
     if(app.busy)return;
-    const text=(quickMessage??$('quick-input').value).trim();
-    const selectedMention=mention||(quickMessage===undefined?window.CODYMentions?.snapshot():null);
-    const capabilityId=selectedMention?.id;
-    await window.CODYAttachments?.ready();if(app.busy)return;
+    let chatId=app.data.activeChatId;
+    text=text.trim();
+    const capabilityId=mention?.id;
+    await window.CODYAttachments?.ready();
+    if(app.busy||chatId!==app.data.activeChatId)return;
     if(!text&&!window.CODYAttachments?.state().items.length)return;
     voice?.stopSpeech(); // a new request owns a new utterance and visual timeline
-    if(!app.data.activeChatId){
-      const chat=await api.newChat();if(!app.data.chats.some(item=>item.id===chat.id))app.data.chats.unshift(chat);app.data.activeChatId=chat.id;
+    if(!chatId){
+      const chat=await api.newChat();
+      chatId=chat.id;
+      if(!app.data.chats.some(item=>item.id===chat.id))app.data.chats.unshift(chat);
+      app.data.activeChatId=chat.id;
     }
-    const result=await api.sendMessage({chatId:app.data.activeChatId,text,mode:app.mode,voice:voiceRequest,...(capabilityId?{capabilityId,mention:selectedMention}:{})});
+    const result=await api.sendMessage({chatId,text,mode:app.mode,...(capabilityId?{capabilityId,mention}:{})});
     if(result?.error||result?.blocked){note(result.error||'Request blocked');return result;}
-    if(!result?.cancelled&&quickMessage===undefined){$('quick-input').value='';window.CODYMentions?.clear();island.updateInput();}
-    if(result?.started)island.messageSent();
+    if(result?.started){
+      if(chatId===app.data.activeChatId)island.messageSent();
+      return {...result,chatId};
+    }
     return result;
   }
   island.onQuickMessage=async text=>{
     if(app.busy||sendingMessage){note('C.O.D.Y. is busy. Tap AltGr again when ready.');return;}
-    try{await send({quickMessage:text});}catch(error){note(error.message);}
+    try{await send({text});}catch(error){note(error.message);}
   };
-  island.onPrompt=async(text,mention)=>{
-    const result=await send({quickMessage:text,mention});
-    if(result?.error){
-      const composer=window.CODYInlineComposer,draft=composer?.snapshot();
-      if(!draft?.text&&!draft?.mention)composer?.restore({text,mention});
-      island.updateInput();
+  island.onPrompt=(text,mention)=>send({text,mention});
+  function applyConversations(data){
+    const previous=app.data.activeChatId;
+    const switched=previous!==data.activeChatId;
+    if(switched){
+      const composer=window.CODYInlineComposer;
+      const draft=composer?.snapshot();
+      if(previous&&(draft?.text||draft?.mention))drafts.set(previous,draft);
+      else drafts.delete(previous);
+      if(previous)composer?.restore(drafts.get(data.activeChatId));
+      $('composer-status').textContent='';
+      note('');
     }
-    return result;
-  };
+    app.data=data;
+    const ids=new Set(data.chats.map(chat=>chat.id));
+    for(const id of drafts.keys())if(!ids.has(id))drafts.delete(id);
+    renderMessages({switched});
+  }
   island.onNewChat=async()=>{
-    try{await voice?.cancel();const chat=await api.newChat();app.data.activeChatId=chat.id;if(!app.data.chats.some(item=>item.id===chat.id))app.data.chats.unshift(chat);renderMessages();}
+    try{
+      await voice?.cancel();
+      const chat=await api.newChat();
+      const chats=app.data.chats.some(item=>item.id===chat.id)?app.data.chats:[chat,...app.data.chats];
+      applyConversations({...app.data,chats,activeChatId:chat.id});
+    }
     catch(error){note(error.message);renderMessages();}
   };
   api.on('chats-changed',data=>{
-    if(app.data.activeChatId&&app.data.activeChatId!==data.activeChatId)window.CODYMentions?.clear();
-    app.data=data;renderMessages();renderPermissions();
+    applyConversations(data);renderPermissions();
   });
   api.on('settings-changed',settings=>{app.data.settings=settings;app.mode='heyclicky';renderPermissions();voice?.render();});
   api.on('message-added',({chatId,message})=>{
     const chat=app.data.chats.find(item=>item.id===chatId);
     if(chat&&!chat.messages.some(item=>item.id===message.id))chat.messages.push(message);
     if(chatId===app.data.activeChatId){
-      const node=island.appendMessage(message.role,displayText(message.text)||'Thinking…',message.mention);node.dataset.messageId=message.id;
+      const node=island.appendMessage(message.role,displayText(message.text)||'Thinking…',message.mention,message.role==='user'?true:undefined);node.dataset.messageId=message.id;
       window.CODYAttachments?.decorateMessage(node,message,chatId);
       window.CODYMediaLookup?.decorate(node,message);
       void window.CODYWhatsAppDrafts?.decorate(node,message);
-      if(message.mediaLookup){const log=$('conversation');log.scrollTop=log.scrollHeight;}
+
     }
   });
   api.on('message-delta',({chatId,messageId,delta})=>updateMessage(chatId,messageId,delta,true));

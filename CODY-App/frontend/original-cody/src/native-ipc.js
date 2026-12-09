@@ -13,7 +13,8 @@ const {WordSession}=require('./word-session');
 const NATIVE_VOICES=Object.freeze(['cedar','marin','alloy','ash','ballad','coral','echo','sage','shimmer','verse']);
 const {attachmentNames}=require('./attachments');
 function installNativeIpc({ipcMain,engine,store,sendUI,getState,getWindow,utilities,rps,capture,attachments,chooseFiles,controller,chooseWorkingFolder,prepareWordImages,captureTextEnabled=()=>false,onTasks=()=>{},showFiles=()=>{},fileDragging=()=>{},showApprovals=()=>{},cancelLocalApprovals=()=>{},isMicrophoneMuted=()=>false,readyConversation=async()=>{}}){
-  let active=null;
+  let active=null,cancelling=null;
+  const acceptsReply=operation=>active===operation&&!operation.stopping&&!operation.cancelled;
   const wordSession=new WordSession({controller,engine,
     prepareImages:prepareWordImages});
   const turnChats=new Map(),reports=new Set();
@@ -85,7 +86,16 @@ function installNativeIpc({ipcMain,engine,store,sendUI,getState,getWindow,utilit
       if(!permissions.enabled){cancelLocalApprovals();utilities?.cancel();}
       sendUI('settings-changed',store.data.settings);return{permissions,native};
     });
-    handle('computer-emergency-stop',async()=>{await engine.request('permissions-configure',{enabled:false});await engine.request('drive-stop');await cancel();controller.configure({enabled:false});sendUI('settings-changed',store.data.settings);return{stopped:true};});
+    handle('computer-emergency-stop',async()=>{
+      controller.configure({enabled:false});
+      sendUI('settings-changed',store.data.settings);
+      await Promise.all([
+        cancel(true),
+        engine.request('drive-stop'),
+        engine.request('permissions-configure',{enabled:false}).then(rememberPermissions),
+      ]);
+      return {stopped:true};
+    });
     if(chooseWorkingFolder)handle('browse-folder',async()=>{const folder=await chooseWorkingFolder();if(!folder)return null;const native=await engine.request('permissions-configure',{workingFolder:folder});store.settings({workingFolder:folder});rememberPermissions(native);return folder;});
   }
   const sendMessage=(role,text,provider='heyclicky',{mediaLookup,draftId,plexAvailability=false}={})=>{
@@ -114,6 +124,7 @@ function installNativeIpc({ipcMain,engine,store,sendUI,getState,getWindow,utilit
     if(!active)return;
     const current=active,answered=Boolean(current.answer?.text);
     if(error){if(!current.answer)current.answer=sendMessage('assistant',error);else if(!current.answer.text)replace(current.answer,error);sendUI('diagnostic',error);}
+    if(current.cancelled&&current.answer&&!current.answer.text)replace(current.answer,'Stopped.');
     active=null;store.save();sendUI('busy',{busy:false});sendUI('chats-changed',store.publicState());
     sendUI('native-turn-status',{id:current.turn,finished:true,error:error||(!current.quietUtility?current.utilityError:undefined),cancelled:current.cancelled,answered:answered&&!current.quietUtility,detail:current.utility&&answered?current.answer.text:undefined});
   }
@@ -169,7 +180,7 @@ function installNativeIpc({ipcMain,engine,store,sendUI,getState,getWindow,utilit
     return result;
   }
   engine.on('classify-utility',data=>{
-    const operation=active?.voice&&active.turn===data.turn?active:null;
+    const operation=active?.voice&&active.turn===data.turn&&acceptsReply(active)?active:null;
     const text=operation?.wake?stripWakeText(data.text):data.text;
     const route=operation&&!operation.files?.length?utilities?.match(text,{spoken:true,...operation.mediaContext}):null;
     const word=operation&&wordRoute(text,operation.chatId,'',route,operation.files,operation.user?.id);
@@ -182,6 +193,8 @@ function installNativeIpc({ipcMain,engine,store,sendUI,getState,getWindow,utilit
     void engine.request('utility-route',{turn:data.turn,handled}).catch(()=>{});
   });
   engine.on('phase',data=>{
+    if(active&&data.turn&&data.turn!==active.turn)return;
+    if(active&&!acceptsReply(active)&&data.state!=='Idle')return;
     sendUI('native-phase',data);
     if(data.state!=='Idle')sendUI('busy',{busy:Boolean(active)&&data.state!=='Listening'});
     if(active?.turn===data.turn&&['Processing','Responding'].includes(data.state)){
@@ -189,19 +202,28 @@ function installNativeIpc({ipcMain,engine,store,sendUI,getState,getWindow,utilit
       publishProgress(active,replying?'Replying…':'Working…',replying?'speaking':undefined);
     }
   });
-  engine.on('turn-progress',data=>{if(active?.turn===data.turn)publishProgress(active,data.label||'Working…');});
+  engine.on('turn-progress',data=>{if(active?.turn===data.turn&&acceptsReply(active))publishProgress(active,data.label||'Working…');});
   engine.on('operation-cancelled',data=>{if(active?.turn===data.turn)active.cancelled=true;});
   engine.on('meter',data=>sendUI('native-meter',data));
   engine.on('transcript',data=>{
-    if(!active||active.turn!==data.turn)return;
+    if(!active||active.turn!==data.turn||!acceptsReply(active))return;
     const transcript=active.wake?stripWakeText(data.text):data.text;
     if(!transcript)return;
     const privateDraft=utilities?.match(transcript,{spoken:true})?.action==='whatsapp-draft';
     const text=privateDraft?'Private WhatsApp draft':transcript;
     if(!active.user)active.user=sendMessage('user',text);else replace(active.user,text);
   });
-  engine.on('response',data=>{if(!active||active.turn!==data.turn)return;if(!active.answer)active.answer=sendMessage('assistant',data.text);else replace(active.answer,data.text);});
-  engine.on('failure',data=>{finish(data.Message);sendUI('native-phase',{state:'Idle'});});
+  engine.on('response',data=>{
+    if(!active||active.turn!==data.turn||!acceptsReply(active))return;
+    if(!active.answer)active.answer=sendMessage('assistant',data.text);
+    else replace(active.answer,data.text);
+  });
+  engine.on('failure',data=>{
+    if(active?.turn===data.turn&&acceptsReply(active)){
+      finish(data.Message||'C.O.D.Y. could not complete this request.');
+      sendUI('native-phase',{state:'Idle'});
+    }else if(data.Code==='task_stop_failed')sendUI('diagnostic',data.Message);
+  });
   engine.on('offline',()=>{
     // Local Word edits can finish without the engine. In-flight drafting
     // receives its own IPC rejection and reports it through runWord.
@@ -302,7 +324,7 @@ function installNativeIpc({ipcMain,engine,store,sendUI,getState,getWindow,utilit
     return {plexContext:hasRecentPlexRequest(messages),availabilityContext:hasPlexAvailabilityContext(messages)};
   }
   const submit=async({chatId,text,voice=false,capabilityId='',mention=null})=>{
-    if(active)return {error:'Another reply is in progress'};
+    if(active||cancelling)return {error:'Another reply is in progress'};
     text=String(text||'').trim();if(text.length>25000)return {error:'Enter a message under 25,000 characters'};
     if(!store.chat(chatId))return {error:'Select a conversation'};
     if(typeof capabilityId!=='string'||capabilityId.length>300)return {error:'Invalid capability selection.'};
@@ -319,7 +341,7 @@ function installNativeIpc({ipcMain,engine,store,sendUI,getState,getWindow,utilit
     if(gameVoice?.running)await gameVoice.cancel();
     let batch;try{batch=attachments?await attachments.prepare(chatId):{paths:[],ids:[]};}catch(error){return {error:error.message};}
     const files=batch.paths;
-    if(active)return {error:'Another operation is in progress'};
+    if(active||cancelling)return {error:'Another operation is in progress'};
     if(!text&&!files.length)return {error:'Enter a message or attach a file.'};
     const matchedRoute=utilities?.match(text,{capabilityId,...mediaContext(chatId)});
     const whatsappRoute=matchedRoute?.action==='whatsapp-draft'?matchedRoute:null;
@@ -346,23 +368,36 @@ function installNativeIpc({ipcMain,engine,store,sendUI,getState,getWindow,utilit
     text ||= 'Please review the attached files.';
     await readyConversation();
     const status=await engine.refresh();
-    if(active)return {error:'Another operation is in progress'};
+    if(active||cancelling)return {error:'Another operation is in progress'};
     if(!status.signedIn)return {error:'Sign in to the existing AI connection in Settings → Plugins.'};
     if(capabilityId){
       try{await engine.request('mentions-check',{capabilityId});}catch(error){return {error:error.message};}
-      if(active)return {error:'Another operation is in progress. Try again.'};
+      if(active||cancelling)return {error:'Another operation is in progress. Try again.'};
     }
-    active={turn:randomUUID(),chatId,files,attachmentBatch:batch,mention:cleanMention};active.user=sendMessage('user',text);active.answer=sendMessage('assistant','');sendUI('busy',{busy:true});
+    active={turn:randomUUID(),chatId,files,attachmentBatch:batch,mention:cleanMention,nativeDispatched:true};active.user=sendMessage('user',text);active.answer=sendMessage('assistant','');sendUI('busy',{busy:true});
     sendUI('native-turn-status',{id:active.turn,text:'Working…'});
     remember(active);
     const operation=active;
-    void engine.request('submit',{turn:active.turn,text,speak:voice||store.data.settings.voiceAutoSpeak===true,...(files.length?{files}:{}),...(capabilityId?{capabilityId}:{})}).then(result=>{if(active!==operation)return;if(!active.answer?.text&&result.text)replace(active.answer,result.text);answerImages(operation,result);finish();if(!files.length&&!capabilityId)void utilities?.observe(text);}).catch(error=>{if(active===operation)finish(error.message);});
+    void engine.request('submit',{turn:operation.turn,text,speak:voice||store.data.settings.voiceAutoSpeak===true,...(files.length?{files}:{}),...(capabilityId?{capabilityId}:{})})
+      .then(async result=>{
+        if(active!==operation||operation.stopping)return;
+        if(operation.cancelled){finish();return;}
+        if(result.cancelled){operation.cancelled=true;finish();return;}
+        if(result.text&&operation.answer.text!==result.text)replace(operation.answer,result.text);
+        answerImages(operation,result);
+        if(!acceptsReply(operation))return;
+        finish();
+        if(!files.length&&!capabilityId)void utilities?.observe(text);
+      }).catch(error=>{
+        if(active===operation&&!operation.stopping)finish(operation.cancelled?undefined:error.message);
+      });
     if(batch.ids.length)await attachments.clearSent(chatId,batch.ids);
     return {started:true,provider:'heyclicky'};
   };
   handle('send-message',submit);
   const beginVoice=async({audioPrefix,wake=false,streamedAudio=false}={})=>{
     if(isMicrophoneMuted())throw Error('C.O.D.Y. microphone is muted. Press Ctrl + Alt + M to unmute.');
+    if(cancelling)return {listening:false};
     if(gameVoice?.running)return {listening:!wake&&gameVoice.capture};
     if(active){const drive=await engine.request('drive-state');throw Error(drive.active?'Press Esc to stop computer use first.':'Finish the current reply first');}
     const operation=active={turn:randomUUID(),chatId:store.data.activeChatId,voice:true,wake,streamedAudio:wake&&streamedAudio};
@@ -371,31 +406,40 @@ function installNativeIpc({ipcMain,engine,store,sendUI,getState,getWindow,utilit
     try{
       operation.attachmentBatch=attachments?await attachments.prepare(operation.chatId):{paths:[],ids:[]};
       operation.files=operation.attachmentBatch.paths;
-      if(active!==operation||operation.wakeCancelled)return {listening:false};
+      if(!acceptsReply(operation)||operation.wakeCancelled)return {listening:false};
       if(isMicrophoneMuted())throw Error('C.O.D.Y. microphone is muted. Press Ctrl + Alt + M to unmute.');
       await readyConversation();
-      if(active!==operation||operation.wakeCancelled)return {listening:false};
+      if(!acceptsReply(operation)||operation.wakeCancelled)return {listening:false};
+      operation.nativeDispatched=true;
       const result=await engine.request('begin',{
         turn:operation.turn,...(wake?{wake:true}:{}),...(operation.streamedAudio?{streamedAudio:true}:{}),
         captureText:captureTextEnabled(),clientPid:process.pid,
         ...(operation.files.length||wake?{utilityOnly:true}:{}),
         ...(audioPrefix?{audioPrefix}:{})
       });
-      if(active!==operation||operation.wakeCancelled)return {listening:false};
+      if(!acceptsReply(operation)||operation.wakeCancelled)return {listening:false};
       operation.proofreadTarget=result.textTarget;
+      if(result.listening===false)finish();
       return result;
-    }catch(error){if(active===operation&&!operation.wakeCancelled)finish(error.message);throw error;}
+    }catch(error){if(acceptsReply(operation)&&!operation.wakeCancelled)finish(error.message);throw error;}
   };
   const forwardWakeAudio=async pcm=>{
-    if(!active?.streamedAudio||active.wakeCancelled||isMicrophoneMuted())return {accepted:false};
+    if(!active?.streamedAudio||!acceptsReply(active)||active.wakeCancelled||isMicrophoneMuted())return {accepted:false};
     return engine.request('wake-audio',{turn:active.turn,pcm});
   };
   handle('native-begin',()=>beginVoice());
   const endVoice=async()=>{
     if(isMicrophoneMuted())return {listening:false,muted:true};
-    if(gameVoice?.running){await gameVoice.finishListening();return {game:true};}if(!active)return {listening:false};const operation=active;
+    if(gameVoice?.running){await gameVoice.finishListening();return {game:true};}
+    const operation=active;
+    if(!operation?.voice||!acceptsReply(operation))return {listening:false};
+    return operation.ending??=finishVoice(operation);
+  };
+  async function finishVoice(operation){
     try{
-      const result=await engine.request('end');if(active!==operation)return result;
+      const result=await engine.request('end',{turn:operation.turn});
+      if(active!==operation||operation.stopping)return {cancelled:true};
+      if((operation.cancelled||result.cancelled)&&!result.controlStopped){operation.cancelled=true;finish();return {cancelled:true};}
       if(operation.wake){result.utilityText=stripWakeText(result.utilityText||result.transcript||'');if(!result.utilityText||isListeningCancellation(result.utilityText)){finish();return {...result,empty:!result.utilityText,cancelled:Boolean(result.utilityText)};}}
       const matchedRoute=result.utilityText?utilities?.match(result.utilityText,{spoken:true,...operation.mediaContext}):null;
       const route=operation.files?.length&&!['text.proofread','whatsapp-draft'].includes(matchedRoute?.action)?null:matchedRoute;
@@ -407,7 +451,7 @@ function installNativeIpc({ipcMain,engine,store,sendUI,getState,getWindow,utilit
       else if(result.utilityText&&(operation.files?.length||operation.wake)&&!route){
         if(!operation.user)operation.user=sendMessage('user',result.utilityText);operation.answer=sendMessage('assistant','');sendUI('busy',{busy:true});
         const [answer]=await Promise.all([engine.request('submit',{turn:operation.turn,text:result.utilityText,speak:true,files:operation.files}),operation.attachmentBatch?.ids.length?attachments.clearSent(operation.chatId,operation.attachmentBatch.ids):Promise.resolve()]);
-        if(active===operation){if(!operation.answer.text&&answer.text)replace(operation.answer,answer.text);answerImages(operation,answer);finish();}
+        if(acceptsReply(operation)){if(!operation.answer.text&&answer.text)replace(operation.answer,answer.text);answerImages(operation,answer);finish();}
       }else if(result.utilityText){
         if(route?.action==='whatsapp-draft'){
           if(operation.user)replace(operation.user,'Private WhatsApp draft');
@@ -425,19 +469,34 @@ function installNativeIpc({ipcMain,engine,store,sendUI,getState,getWindow,utilit
         const spoken=active?.user?.text;finish();if(spoken)void utilities?.observe(spoken);
       }
       return result;
-    }catch(error){if(active===operation)finish(error.message);throw error;}
-  };
+    }catch(error){if(active===operation&&!operation.stopping)finish(operation.cancelled?undefined:error.message);throw error;}
+  }
   handle('native-end',endVoice);
   handle('native-stop-speech',async()=>{if(engine.status.state==='Responding')await engine.request('cancel');return true;});
-  const cancel=async()=>{
-    if(active?.word){
-      active.abort.abort();
-      cancelLocalApprovals();
-      if(engine.connected)void engine.request('cancel').catch(()=>{});
-      return true;
+  async function cancelOperation(operation,forceEngine){
+    if(operation){
+      operation.stopping=true;
+      operation.cancelled=engine.status?.state!=='Listening';
+      operation.abort?.abort();
     }
-    if(active){active.cancelled=engine.status?.state!=='Listening';active.abort?.abort();}
-    cancelLocalApprovals();utilities?.cancel();await gameVoice?.cancel();await engine.request('cancel');finish();return true;
+    cancelLocalApprovals();
+    utilities?.cancel?.();
+    try{
+      await gameVoice?.cancel();
+      if(forceEngine||engine.connected||operation?.nativeDispatched)await engine.request('cancel');
+      if(operation&&!operation.word&&active===operation)finish();
+      return true;
+    }catch(error){
+      if(operation&&!operation.word&&active===operation)finish('C.O.D.Y. could not confirm that the request stopped.');
+      throw error;
+    }
+  }
+  const cancel=(forceEngine=false)=>{
+    if(cancelling)return cancelling;
+    const operation=active;
+    if(operation?.stopping)return Promise.resolve(true);
+    cancelling=cancelOperation(operation,forceEngine===true).finally(()=>{cancelling=null;});
+    return cancelling;
   };
   handle('stop-turn',cancel);handle('voice-cancel',cancel);
   handle('new-chat',async()=>{rps?.close();await cancel();await readyConversation();await engine.request('fresh');const chat=store.newChat();sendUI('chats-changed',store.publicState());return chat;});
@@ -460,7 +519,7 @@ function installNativeIpc({ipcMain,engine,store,sendUI,getState,getWindow,utilit
   // settings preview into a billable native AI request.
   handle('connection-status',async()=>{const status=await engine.refresh();return {signedIn:status.signedIn,detail:status.signedIn?'CODY connected':'CODY sign-in required'};});
   handle('connection-sign-in',()=>engine.request('signIn'));
-  const muteVoice=async()=>{if(gameVoice?.running)await gameVoice.cancel();if(active?.voice&&engine.status?.state==='Listening'){await engine.request('cancel');finish();}};
+  const muteVoice=async()=>{if(gameVoice?.running)await gameVoice.cancel();if(active?.voice&&(!active.ending||engine.status?.state==='Listening'))await cancel();};
   const cancelWakeVoice=()=>{
     if(!active?.wake)return Promise.resolve(false);
     active.wakeCancelled=true;

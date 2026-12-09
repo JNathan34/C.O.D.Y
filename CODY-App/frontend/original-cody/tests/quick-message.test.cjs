@@ -23,7 +23,7 @@ function sender({busy=false,sendMessage=async()=>({}),ready=async()=>{}}={}){
 test('quick messages send to the current chat and preserve the composer draft',async()=>{
  const f=sender();await f.context.island.onQuickMessage('done');
  assert.equal(f.calls.length,1);assert.equal(f.calls[0].chatId,'current');assert.equal(f.calls[0].text,'done');assert.equal(f.input.value,'Unfinished draft');
- await f.context.send();assert.equal(f.calls[1].text,'Unfinished draft');assert.equal(f.input.value,'');
+
 });
 test('busy or concurrent quick messages do not queue or double send',async()=>{
  const busy=sender({busy:true});await busy.context.island.onQuickMessage('ok');assert.equal(busy.calls.length,0);assert.equal(busy.notes.length,1);

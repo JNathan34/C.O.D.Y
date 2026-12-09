@@ -143,8 +143,10 @@ app.whenReady().then(async()=>{
   const drawing=await until('Firefox displays the ring and Clear control',state,value=>
    value.follow?.ownerForeground&&value.follow.marks.some(mark=>mark.visible)&&value.clearVisible);
   const originalMark=drawing.follow.marks[0];
-  const diagnosticScreen=(await desktopCapturer.getSources({types:['screen'],thumbnailSize:area})).find(source=>source.display_id===String(primary.id));
-  fs.writeFileSync(path.resolve(__dirname,'../reports/firefox-tracking-screen.png'),diagnosticScreen.thumbnail.toPNG());
+  if(process.env.CODY_DRAWING_FIXTURE_SCREENSHOT==='1'){
+   const diagnosticScreen=(await desktopCapturer.getSources({types:['screen'],thumbnailSize:area})).find(source=>source.display_id===String(primary.id));
+   fs.writeFileSync(path.resolve(__dirname,'../reports/firefox-tracking-screen.png'),diagnosticScreen.thumbnail.toPNG());
+  }
   let anchored=false;
   for(let attempt=0;attempt<35;attempt++){
    if((await state()).follow?.marks[0]?.anchored){anchored=true;break;}
@@ -252,18 +254,23 @@ app.whenReady().then(async()=>{
   action={id:91,scroll:210};
   const partiallyClipped=await until('a partly covered Firefox ring retains its visible portion',state,value=>
    report.scroll===210&&value.follow?.marks[0]?.anchored&&value.follow.marks[0].visible);
-  async function clippedPixels(clipTop){
+  async function clippedPixels(clipTop,markBox){
    const source=(await desktopCapturer.getSources({types:['screen'],thumbnailSize:area})).find(item=>item.display_id===String(primary.id));
    const image=source.thumbnail,data=image.toBitmap(),size=image.getSize();let above=0,below=0;
-   for(let y=Math.max(0,Math.floor(clipTop-90*scale));y<Math.min(size.height,clipTop+150*scale);y++)
-    for(let x=Math.max(0,Math.floor(box.x-24));x<Math.min(size.width,box.x+box.width+24);x++){
+   // Sample the expected ink and its outer edge. The rest of the browser chrome
+   // can contain blue pixels from toolbar controls unrelated to this circle.
+   const margin=5*scale;
+   const top=markBox.Y-monitor.y,bottom=markBox.Bottom-monitor.y;
+   const left=markBox.X-monitor.x,right=markBox.Right-monitor.x;
+   for(let y=Math.max(0,Math.floor(top-margin));y<Math.min(size.height,bottom+margin);y++)
+    for(let x=Math.max(0,Math.floor(left-margin));x<Math.min(size.width,right+margin);x++){
      const i=(y*size.width+x)*4,b=data[i],g=data[i+1],r=data[i+2];
-     if(b>150&&g>75&&b>r*1.35&&b>g*1.05){if(y<clipTop-1)above++;else below++;}
+     if(b>150&&g>75&&b>r*1.35&&b>g*1.05){if(y<clipTop-monitor.y-1)above++;else below++;}
     }
    return {above,below};
   }
   await wait(250);
-  const headerPixels=await clippedPixels(partiallyClipped.follow.documentViewport.Y);
+  const headerPixels=await clippedPixels(partiallyClipped.follow.documentViewport.Y,partiallyClipped.follow.marks[0].box);
   assert.equal(headerPixels.above,0,'partly visible ink must not paint over the site header');
   assert.ok(headerPixels.below>150,'the visible part of the circle must remain on the actual desktop');
   console.log('PASS: actual circle pixels remain below the header without drawing over it');
@@ -275,7 +282,7 @@ app.whenReady().then(async()=>{
    report.scroll===280&&value.follow?.marks[0]?.anchored&&value.follow.marks[0].visible&&
    value.follow.documentViewport.Y<partiallyClipped.follow.documentViewport.Y-50*scale);
   await wait(250);
-  const edgePixels=await clippedPixels(edge.follow.documentViewport.Y);
+  const edgePixels=await clippedPixels(edge.follow.documentViewport.Y,edge.follow.marks[0].box);
   assert.equal(edgePixels.above,0,'clipped ink must never paint into browser chrome');
   assert.ok(edgePixels.below>150,'a partially off-page ring keeps its visible desktop pixels');
   console.log('PASS: actual edge-clipped ink remains visible without crossing into browser chrome');
@@ -324,7 +331,7 @@ app.whenReady().then(async()=>{
  }
  finally{
   if(engine?.connected)await engine.request('clear').catch(()=>{});
-  engine?.close();browser?.kill();otherApp?.destroy();
+  await engine?.close();browser?.kill();otherApp?.destroy();
   // Store installations can start a separate browser process from the launcher.
   // Match this run's exact profile path before closing any of its processes.
   try {

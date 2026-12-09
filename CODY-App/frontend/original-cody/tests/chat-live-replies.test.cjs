@@ -18,7 +18,7 @@ test('the chat composer stays editable while an active reply is spoken',async()=
  const input={value:'',disabled:false,style:{},scrollHeight:24},sendButton={};
  const elements={'quick-input':input,'panel-send':sendButton,'core-stop':{},'new-chat':{},'core-history':{}};
  const island={getState:()=>'speaking',updateInput:()=>context.updateInput()};
- const context={app:{},island,$:id=>elements[id],input,sendButton,renderHistory(){},window:{CODYIsland:island}};
+ const context={app:{},island,$:id=>elements[id],input,sendButton,submittingPrompt:false,renderHistory(){},window:{CODYIsland:island}};
  vm.runInNewContext(assistant.slice(assistant.indexOf('  function busy('),assistant.indexOf('  function renderPermissions(')),context);
  vm.runInNewContext(ui.slice(ui.indexOf('  function updateInput('),ui.indexOf('  function clearTransition(')),context);
  vm.runInNewContext(ui.slice(ui.indexOf('  async function sendPrompt('),ui.indexOf('  // Preferences shown here')),context);

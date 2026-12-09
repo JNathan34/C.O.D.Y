@@ -94,6 +94,7 @@ function openRgbPanel({scan=true}={}){
 }
 let nativeTasks={connected:false,tasks:[],activeCount:0};
 let desktopTimer,rps,screenCapture,monitors,captureQuitPending=false,captureQuitReady=false;
+let engineQuitPending=false,engineQuitReady=false;
 let annotations,scene,captures,visualLedger;
 const integrationProfile=process.env.CODY_PROFILE_DIR?path.resolve(process.env.CODY_PROFILE_DIR):path.join(app.getPath('appData'),'CODY-Integrated');
 require('node:fs').mkdirSync(integrationProfile,{recursive:true});
@@ -325,11 +326,12 @@ else app.whenReady().then(async()=>{
   app.once('will-quit',()=>plexSignIn.close());
   assistantModes=new AssistantModes({file:path.join(app.getPath('userData'),'assistant-modes.json'),island,store,
     onChange:()=>sendUI('settings-changed',store.data.settings)});
+  let dictationActive=false,sessionLocked=false;
   updates=new UpdateService({version:app.getVersion(),packaged:app.isPackaged,
     createUpdater:()=>require('electron-updater').autoUpdater,
     enabled:store.data.settings.checkForUpdates!==false,
     saveEnabled:value=>{store.data.settings.checkForUpdates=value;store.save();},
-    installBlocked:()=>Boolean(nativeBindings?.isBusy()||screenCapture?.active||nativeTasks.activeCount||['Listening','Processing','Responding'].includes(nativeEngine.status?.state))});
+    installBlocked:()=>Boolean(dictationActive||controlOverlay?.state.active||sessionLocked||nativeBindings?.isBusy()||screenCapture?.active||nativeTasks.activeCount||['Listening','Processing','Responding'].includes(nativeEngine.status?.state))});
   registerUpdateIpc({ipcMain,updates,getWindow:()=>win,shell:{openExternal:openPreferredWebLink}});
   updates.on('change',state=>sendUI('updates-state',state));updates.start();
   if(store.data.settings.assistantProvider!=='heyclicky')store.settings({assistantProvider:'heyclicky'});
@@ -507,8 +509,8 @@ else app.whenReady().then(async()=>{
   controlOverlay.on('change',state=>taskUpdates.drive(state));
   // An older engine process may still accept the input mode in configure.
   const syncCursorPreferences=()=>{controlOverlay.preferencesChanged();const prefs=island.preferences();void nativeEngine.request('configure',{screenHighlight:prefs.screenHighlight,cursorColor:controlOverlay.cursorColor(),cursorSize:prefs.cursorSize,systemInput:true}).catch(error=>sendUI('diagnostic',error.message));};
-  let dictationActive=false,sessionLocked=false;
   nativeEngine.on('meter',value=>{dictationActive=value.dictationActive===true;});
+  nativeEngine.on('offline',()=>{dictationActive=false;});
   wakeListener=new KeywordWakeListener({launch:phrases=>{const layout=require('./native-layout').nativeLayout({packaged:app.isPackaged,resourcesPath:process.resourcesPath,userData:app.getPath('userData')});return {command:layout.executable,args:['--cody-wake','--phrases',phrases.join('|')],options:{cwd:layout.directory,env:layout.environment}};},canCapture:()=>sessionLocked?'Paused while this PC is locked.':!nativeEngine.connected?'Waiting for C.O.D.Y. to connect.':dictationActive?'Paused during dictation.':nativeBindings.gameVoice?.running?'Paused during voice games.':null,canListen:()=>sessionLocked?'Paused while this PC is locked.':!nativeEngine.connected?'Waiting for C.O.D.Y. to connect.':dictationActive?'Paused during dictation.':nativeBindings.gameVoice?.running?'Paused during voice games.':['Listening','Processing','Responding'].includes(nativeEngine.status.state)||nativeBindings.isBusy()?'Paused while C.O.D.Y. is busy.':null,
     beginVoice:options=>nativeBindings.beginVoice(options),forwardAudio:pcm=>nativeBindings.forwardWakeAudio(pcm),endVoice:()=>nativeBindings.endWakeVoice(),cancelVoice:()=>nativeBindings.cancelWakeVoice(),onWake:()=>nativeEngine.request('wake-cue')});
   nativeEngine.on('meter',value=>wakeListener.meter(value));nativeEngine.on('transcript',value=>wakeListener.heard(value.text));nativeEngine.on('phase',value=>wakeListener.phase(value.state));
@@ -616,5 +618,14 @@ app.on('before-quit',event=>{if(screenCapture?.active&&!captureQuitReady){event.
     if(!rgbQuitPending){rgbQuitPending=true;void rgbLighting.close().catch(error=>console.error(error)).finally(()=>{rgbQuitReady=true;app.quit();});}
     return;
   }
-  stickyNotes?.close();whatsappWeb?.close();updates?.close();trayMenu?.close();wakeListener?.close();controlOverlay?.close();nativeEngine.close();monitors?.close();quitting=true;annotations?.close();scene?.close();captures?.clear();clearTimeout(quickCardExpiry);timerAlarm.stop();spotify?.close();desktopTimer?.close();stopPushToTalk();island.stop();speech?.cancel();for(const request of pendingApprovals.values()){try{request.resolve(false);}catch{}}void firefoxBridge?.close();});
+  if(engineQuitReady)return;
+  event.preventDefault();
+  if(engineQuitPending)return;
+  engineQuitPending=true;
+  stickyNotes?.close();whatsappWeb?.close();updates?.close();trayMenu?.close();wakeListener?.close();controlOverlay?.close();monitors?.close();quitting=true;annotations?.close();scene?.close();captures?.clear();clearTimeout(quickCardExpiry);timerAlarm.stop();spotify?.close();desktopTimer?.close();stopPushToTalk();island.stop();speech?.cancel();for(const request of pendingApprovals.values()){try{request.resolve(false);}catch{}}void firefoxBridge?.close();
+  void nativeEngine.close().catch(error=>console.error(error.message)).finally(()=>{
+    engineQuitReady=true;
+    app.quit();
+  });
+});
 app.on('window-all-closed',()=>{if(quitting&&process.platform!=='darwin')app.quit();});

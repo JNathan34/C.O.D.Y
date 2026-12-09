@@ -14,6 +14,7 @@
   const speakingBars = [...document.querySelectorAll('#symbol-speaking .waveform i')];
   const micButton = document.getElementById('panel-mic');
   const note = document.getElementById('integration-note');
+  const composerStatus = document.getElementById('composer-status');
   const chatView = document.getElementById('view-chat');
   const settingsView = document.getElementById('view-settings');
   const settingsSearchButton=document.getElementById('panel-settings-search');
@@ -50,6 +51,9 @@
   const input = document.getElementById('quick-input');
   const sendButton = document.getElementById('panel-send');
   const messages = document.getElementById('chat-messages');
+  const conversation = document.getElementById('conversation');
+  const atLatestMessage=()=>conversation.scrollHeight-conversation.scrollTop-conversation.clientHeight<72;
+  let submittingPrompt=false;
   const emptyState = document.getElementById('empty-state');
   const shape = document.getElementById('island-shape');
   const shapePath = document.getElementById('island-path');
@@ -147,24 +151,24 @@
   }
   new ResizeObserver(([{contentRect}])=>updateIslandPath(contentRect.width,contentRect.height)).observe(island);
   updateIslandPath(island.clientWidth,island.clientHeight);
-  function appendMessage(role,text,mention=null){
+  function appendMessage(role,text,mention=null,follow=atLatestMessage()){
     const node=document.createElement('div');
     node.className='message '+(role==='user'?'user':'assistant');
     window.CODYChatFormat.render(node,text,role,mention);
     messages.appendChild(node);
     emptyState.hidden=true;
-    document.getElementById('conversation').scrollTop=document.getElementById('conversation').scrollHeight;
+    if(follow)conversation.scrollTop=conversation.scrollHeight;
     return node;
   }
   function newConversation(){
     if(window.CODYIsland?.backendBusy){note.textContent='Finish or stop the current reply first.';return;}
-    messages.replaceChildren();emptyState.hidden=false;input.value='';window.CODYMentions?.clear();
+    if(!window.CODYIsland?.managedChat){messages.replaceChildren();emptyState.hidden=false;input.value='';window.CODYMentions?.clear();}
     updateInput();note.textContent='';
     if(typeof window.CODYIsland?.onNewChat==='function') window.CODYIsland.onNewChat();
     input.focus();
   }
   function updateInput(){
-    sendButton.disabled=(!input.value.trim()&&!window.CODYAttachments?.state().items.length)||Boolean(window.CODYIsland?.backendBusy);
+    sendButton.disabled=submittingPrompt||(!input.value.trim()&&!window.CODYAttachments?.state().items.length)||Boolean(window.CODYIsland?.backendBusy);
     input.style.height='24px';input.style.height=Math.min(input.scrollHeight,82)+'px';
   }
   function clearTransition() {
@@ -513,7 +517,7 @@
     document.getElementById('panel-settings').setAttribute('aria-label',activeView==='settings'?'Back to chat':'Settings');
     document.dispatchEvent(new CustomEvent('cody:view-changed',{detail:activeView}));
     if(activeView==='settings'&&!outputChoices.closest('.settings-tab').hidden)void updateAudioOutputs();
-    if(activeView==='chat'||history)requestAnimationFrame(()=>{const log=document.getElementById('conversation');log.scrollTop=log.scrollHeight;});
+
     if(activeView==='chat'&&!window.assistant&&document.getElementById('chat-connection'))document.getElementById('chat-connection').textContent = window.CODYIsland?.backendConnected?'Connected to C.O.D.Y. backend':'Not connected in standalone GUI';
   }
   function focusChatInput(){
@@ -523,6 +527,7 @@
     input.focus({preventScroll:true});
   }
   function setPanelOpen(next,notify=true){
+    const follow=atLatestMessage();
     if(!next&&chatExpanded)setChatExpanded(false);
     if(next)wakeUp();
     if(next&&!panelOpen)setActiveView('chat');
@@ -538,7 +543,7 @@
     // Focus belongs to the composer immediately; the opening animation runs
     // independently and never steals focus back from a later click.
     focusChatInput();
-    if(panelOpen&&activeView==='chat'){const log=document.getElementById('conversation');log.scrollTop=log.scrollHeight;}
+    if(panelOpen&&activeView==='chat'&&follow)conversation.scrollTop=conversation.scrollHeight;
     if(!panelOpen){stopMicTest();try{speechSynthesis.cancel();}catch{}}
   }
   function togglePanel(value=!panelOpen){setPanelOpen(value);}
@@ -546,7 +551,9 @@
     if(settings.chatAfterSend==='minimise'&&panelOpen&&activeView==='chat')togglePanel(false);
   }
   async function sendPrompt(){
-    const draft=window.CODYInlineComposer?.snapshot();
+    const composer=window.CODYInlineComposer;
+    const draft=composer?.snapshot();
+    const conversationId=window.CODYIsland.conversationId?.();
     const raw=input.value;
     const prompt=raw.trim();
     const leading=raw.length-raw.trimStart().length;
@@ -556,22 +563,37 @@
       note.textContent="Connect your main C.O.D.Y. backend to enable chat.";
       return;
     }
-    if(!window.CODYIsland.managedChat)appendMessage('user',prompt,mention);
-    input.value='';window.CODYMentions?.clear();updateInput();
-    note.textContent='';
+    const managed=window.CODYIsland.managedChat;
+    if(!managed){
+      appendMessage('user',prompt,mention,true);
+      input.value='';window.CODYMentions?.clear();
+    }
+    submittingPrompt=true;
+    updateInput();
+    composerStatus.textContent='';
     document.dispatchEvent(new CustomEvent('cody:prompt',{detail:{prompt}}));
     if(typeof window.CODYIsland.onPrompt==='function'){
       setState('thinking');
       try{
         const result=await window.CODYIsland.onPrompt(prompt,mention);
+        if(result?.error||result?.blocked)composerStatus.textContent=result.error||'Request blocked.';
+        if(managed&&result?.started&&window.CODYIsland.conversationId?.()===(result.chatId??conversationId)&&
+           input.value===raw&&JSON.stringify(composer?.snapshot()?.mention)===JSON.stringify(draft?.mention)){
+          composer?.restore();
+        }
         if(typeof result==='string')appendMessage('assistant',result);
         else if(result&&typeof result.text==='string')appendMessage('assistant',result.text);
         if(state==='thinking'&&!window.CODYIsland.backendBusy)setState('idle');
       }catch(error){
-        console.error(error);appendMessage('assistant','Could not send: '+error.message);
+        composerStatus.textContent='Could not send: '+error.message;
         setState('error');
+      }finally{
+        submittingPrompt=false;
+        updateInput();
       }
     }else{
+      submittingPrompt=false;
+      updateInput();
       setState('thinking');
     }
   }
@@ -873,7 +895,7 @@
   micButton.addEventListener('click',toggleMic);
   document.getElementById('panel-settings').addEventListener('click',()=>setActiveView(activeView==='settings'?'chat':'settings'));
   document.getElementById('panel-send').addEventListener('click',sendPrompt);
-  document.getElementById('quick-input').addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();sendPrompt();}});
+  document.getElementById('quick-input').addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing&&event.keyCode!==229){event.preventDefault();sendPrompt();}});
   document.addEventListener('keydown',event=>{if(event.key==='Escape'&&panelOpen&&!event.target.closest?.('select:open')){
     if(activeView==='settings'&&!settingsSearchPanel.hidden){event.preventDefault();closeSettingsSearch();settingsSearchButton.focus();}
     else if(activeView!=='chat')setActiveView('chat');else togglePanel(false);

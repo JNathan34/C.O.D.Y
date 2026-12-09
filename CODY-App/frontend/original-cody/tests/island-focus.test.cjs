@@ -11,11 +11,11 @@ test('explicit opening enables interaction and focuses both the native window an
 });
 test('the composer receives focus synchronously when opening, without an animation timer',()=>{
   const source=read('renderer/ui.js');let focus=0;
-  const log={scrollHeight:100,scrollTop:0};
+  const log={scrollHeight:400,scrollTop:80,clientHeight:100};
   const element={setAttribute(){}};
-  const context=vm.createContext({panelOpen:false,chatExpanded:false,activeView:'chat',input:{disabled:false,focus:()=>focus++},body:{classList:{toggle(){}}},island:element,panel:element,api:null,wakeUp(){},setActiveView:view=>context.activeView=view,document:{getElementById:id=>id==='conversation'?log:null,dispatchEvent(){}},CustomEvent:class{},setTimeout(){throw Error('Opening must not delay keyboard focus');},stopMicTest(){},speechSynthesis:{cancel(){}}});
+  const context=vm.createContext({conversation:log,atLatestMessage:()=>log.scrollHeight-log.scrollTop-log.clientHeight<72,panelOpen:false,chatExpanded:false,activeView:'chat',input:{disabled:false,focus:()=>focus++},body:{classList:{toggle(){}}},island:element,panel:element,api:null,wakeUp(){},setActiveView:view=>context.activeView=view,document:{getElementById:id=>id==='conversation'?log:null,dispatchEvent(){}},CustomEvent:class{},setTimeout(){throw Error('Opening must not delay keyboard focus');},stopMicTest(){},speechSynthesis:{cancel(){}}});
   vm.runInContext(source.slice(source.indexOf('  function focusChatInput('),source.indexOf('  function togglePanel(')),context);
-  context.setPanelOpen(true,false);assert.equal(focus,1);assert.equal(log.scrollTop,100);
+  context.setPanelOpen(true,false);assert.equal(focus,1);assert.equal(log.scrollTop,80,'reopening preserves the position of someone reading older messages');
   context.setPanelOpen(false,false);assert.equal(focus,1);
   context.activeView='settings';context.panelOpen=true;context.focusChatInput();assert.equal(focus,1);
   context.activeView='chat';context.input.disabled=true;context.focusChatInput();assert.equal(focus,1);

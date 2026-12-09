@@ -221,7 +221,8 @@ body.panel-open:not(.settings-open) .composer{min-height:76px;padding:9px 10px 8
 #panel-send[hidden],#core-stop[hidden]{display:none}
 #mic-status{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px}
 .integration-note:not(:empty){padding-top:7px;max-height:30px;overflow:auto;color:#a4a8b4}
-body:not(.settings-open) #mic-status,body:not(.settings-open) .integration-note{display:none}
+.composer-status:not(:empty){max-height:3.2em;color:#e9b9ad;overflow-wrap:anywhere;text-align:left}
+body:not(.settings-open) #mic-status,body:not(.settings-open) #integration-note{display:none}
 .island-timer{position:absolute;z-index:5;left:calc(50% - 53px);top:calc(var(--island-height) / 2);transform:translateY(-50%);display:inline-flex;align-items:center;gap:5px;padding:3px 0;border:0;background:transparent;color:#bdeff8;font:600 11.5px/1.2 'Segoe UI',sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
 .island-timer[hidden]{display:none}
 .island-timer .lucide-control{width:12px;height:12px}

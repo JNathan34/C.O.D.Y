@@ -30,21 +30,24 @@ public static class CodyEngineBridge
     internal static bool EscapeCancellationAvailable=>escapeCancellation!=null;
     internal static void CancelCurrent(){
         voiceStartGeneration++;
+        voiceEnding=false;
+        textStartGeneration++;
         CodyIndependentInput.End();
         string target=CodyJobReports.CancellationTarget(host,host.ClickyDrive?.CodyOwningThread,turn,host.ClickyDrive?.ClaimsEscape!=true&&host.Services.Companion.State==VoiceState.Idle);
-        if(target!=null)_=StopTask(target);
+        if(target!=null)_=StopTask(target,turn);
         host.ClickyDrive?.HandleEscape();
         CodyProofread.Cancel();CodyWordPlan.Cancel();StopSpeech();host.Services.Companion.Cancel();
         Emit("operation-cancelled",new{taskId=target,turn});
         escapeWork=false;
     }
-    private static async Task StopTask(string task){try{await host.Real.Agents.StopAsync(task);}catch(Exception error){Log.Warn("cody-cancel","Could not stop task: "+error.Message);Emit("failure",new{Code="task_stop_failed",Message="Cody could not confirm that the task stopped. Use its Stop button.",turn});}}
+    private static async Task StopTask(string task, string ownerTurn){try{await host.Real.Agents.StopAsync(task);}catch(Exception error){Log.Warn("cody-cancel","Could not stop task: "+error.Message);Emit("failure",new{Code="task_stop_failed",Message="Cody could not confirm that the task stopped. Use its Stop button.",turn=ownerTurn});}}
 
     private static StreamWriter output;
     private static readonly SemaphoreSlim writes = new(1, 1);
     private static string turn = "";
     private static string wakeAudioTurn;
     private static int voiceStartGeneration;
+    private static int textStartGeneration;
     private static CancellationTokenSource speechCancellation;
     private static bool customSpeech;
     private static bool cachedSpeaking;
@@ -412,7 +415,9 @@ public static class CodyEngineBridge
                         string text = Text("text").Trim();
                         if (text.Length == 0 || text.Length > 25000) throw new ArgumentException("Enter a message under 25,000 characters.");
                         string capabilityId = Text("capabilityId");
+                        int textStart = textStartGeneration;
                         var capability = capabilityId.Length == 0 ? null : await CodyMentions.Resolve(host, capabilityId);
+                        if (textStart != textStartGeneration) return new { cancelled = true };
                         if (session.State != VoiceState.Idle) throw new InvalidOperationException("A native turn is already active.");
                         turn = Text("turn", id);
                         bool speak = request.TryGetProperty("speak", out var speakValue) ? speakValue.GetBoolean() : host.Services.Settings.LibraryModeEnabled;
@@ -420,6 +425,7 @@ public static class CodyEngineBridge
                         var drawingBaseline = CodyAnswerVisuals.Before(host);
                         if (capability == null) await session.SubmitTextAsync(text,speak,CodyAttachments.Paths(request));
                         else await session.SubmitTextWithCapabilityAsync(text,speak,CodyAttachments.Paths(request),capability);
+                        if (textStart != textStartGeneration) return new { cancelled = true };
                         return new { text = session.ResponseText, audioPlaybackStarts = session.AudioPlaybackBeganCount,
                             wordImages = CodyAnswerVisuals.Save(host, drawingBaseline) };
                     case "speak":
@@ -443,7 +449,7 @@ public static class CodyEngineBridge
                         if(microphoneMuted)File.WriteAllText(muteFile,"muted");else if(File.Exists(muteFile))File.Delete(muteFile);
                         MicrophoneMuted=microphoneMuted;
                         if(microphoneMuted){
-                            voiceStartGeneration++;
+                            if(!voiceEnding||session.State==VoiceState.Listening){voiceStartGeneration++;voiceEnding=false;}
                             host.Real.Dictation.CancelActiveSession();
                             if(session.State==VoiceState.Listening)session.Cancel();
                             CodyVoiceActivity.End();
@@ -454,6 +460,7 @@ public static class CodyEngineBridge
                         if(MicrophoneMuted)throw new InvalidOperationException("C.O.D.Y. microphone is muted. Press Ctrl + Alt + M to unmute.");
                         StopSpeech(request.TryGetProperty("gameDuplex", out var duplex) && duplex.GetBoolean());
                         int voiceStart=++voiceStartGeneration;
+                        voiceEnding=false;
                         string textTarget=request.TryGetProperty("captureText",out var captureText)&&captureText.GetBoolean()?await CodyProofread.Capture(request.GetProperty("clientPid").GetInt32()):null;
                         if(voiceStart!=voiceStartGeneration)return new { listening=false };
                         turn = Text("turn", id);
@@ -473,6 +480,7 @@ public static class CodyEngineBridge
                         CodyVoiceActivity.Begin(host.Services.Microphone,wake&&!streamed);
                         voiceDrawingBaseline = CodyAnswerVisuals.Before(host);
                         await session.BeginPushToTalkWithPrefixAsync(audioPrefix,streamed);
+                        if(voiceStart!=voiceStartGeneration)return new { listening=false };
                         if(MicrophoneMuted){session.Cancel();CodyVoiceActivity.End();return new { listening=false,textTarget };}
                         if(streamed&&session.State==VoiceState.Listening){
                             wakeAudioTurn=turn;
@@ -490,15 +498,18 @@ public static class CodyEngineBridge
                         if(accepted)CodyVoiceActivity.StreamFrame(frame,WasapiMicrophoneCapture.CaptureSampleRate);
                         return new{accepted};
                     case "end":
+                        if(Text("turn",turn)!=turn||voiceEnding)return new { cancelled = true };
+                        int voiceEnd=voiceStartGeneration;
                         voiceEnding = true; routedUtility = null;voiceControlStopped=false;
                         try { await session.EndPushToTalkAsync(); }
                         catch(OperationCanceledException) when(routedUtility != null||voiceControlStopped) { }
-                        finally { voiceEnding = false; }
+                        finally { if(voiceEnd==voiceStartGeneration)voiceEnding = false; }
+                        if(voiceEnd!=voiceStartGeneration)return new { cancelled = true };
                         return new { text = session.ResponseText, utilityText = routedUtility, transcript = lastTranscript,controlStopped=voiceControlStopped,
                             wordImages = routedUtility == null && !voiceControlStopped && voiceDrawingBaseline != null
                                 ? CodyAnswerVisuals.Save(host, voiceDrawingBaseline) : Array.Empty<string>() };
-                    case "cancel": voiceStartGeneration++;CodyIndependentInput.End();host.ClickyDrive?.HandleEscape();CodyProofread.Cancel();CodyWordPlan.Cancel();StopSpeech(); session.Cancel(); return new { cancelled = true };
-                    case "fresh": session.StartFreshSession(); return new { fresh = true };
+                    case "cancel": voiceStartGeneration++;voiceEnding=false;textStartGeneration++;CodyIndependentInput.End();host.ClickyDrive?.HandleEscape();CodyProofread.Cancel();CodyWordPlan.Cancel();StopSpeech(); session.Cancel(); return new { cancelled = true };
+                    case "fresh": voiceStartGeneration++;voiceEnding=false;textStartGeneration++;session.StartFreshSession(); return new { fresh = true };
                     case "clear": host.Real.ClearDrawings(); return new { cleared = true };
                     case "clear-2d-drawings": await host.Real.ClearTwoDimensionalDrawings(); return new { cleared = true };
                     case "audio-state": return JsonSerializer.Deserialize<JsonElement>(NativeAudioControl.State());
