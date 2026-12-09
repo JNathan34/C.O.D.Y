@@ -45,6 +45,8 @@ public static class CodyEngineBridge
     private static StreamWriter output;
     private static readonly SemaphoreSlim writes = new(1, 1);
     private static string turn = "";
+    private static readonly AsyncLocal<string> companionTurn = new();
+    private static string CompanionEventTurn => companionTurn.Value ?? turn;
     private static string wakeAudioTurn;
     private static int voiceStartGeneration;
     private static int textStartGeneration;
@@ -112,11 +114,20 @@ public static class CodyEngineBridge
         subtitlePlayback = new CodySpeechSubtitles(host.Services.Audio, PublishPlaybackSubtitle);
         session.SpeechSubtitle += PublishSpeechSubtitle;
         session.SpeechInterrupted += ClearSpeechSubtitles;
-        session.TurnProgress += label => Emit("turn-progress", new { label, turn });
-        session.StateChanged += (_, _) => {if(session.State!=VoiceState.Listening)CodyVoiceActivity.End();Emit("phase", new { state = session.State.ToString(), turn });};
-        session.UserTranscriptUpdated += (_, text) => { lastTranscript = text; CodyDrawingScope.ForRequest(text); Emit("transcript", new { text, turn }); };
-        session.ResponseTextUpdated += (_, text) => Emit("response", new { text, turn });
-        session.Failed += (_, error) => Emit("failure", new { error.Code, error.Message, turn });
+        session.TurnProgress += label => Emit("turn-progress", new { label, turn = CompanionEventTurn });
+        session.StateChanged += (_, _) => {
+            string owner = CompanionEventTurn;
+            if(owner != turn) return;
+            if(session.State!=VoiceState.Listening)CodyVoiceActivity.End();
+            Emit("phase", new { state = session.State.ToString(), turn = owner });
+        };
+        session.UserTranscriptUpdated += (_, text) => {
+            string owner = CompanionEventTurn;
+            if(owner != turn) return;
+            lastTranscript = text; CodyDrawingScope.ForRequest(text); Emit("transcript", new { text, turn = owner });
+        };
+        session.ResponseTextUpdated += (_, text) => Emit("response", new { text, turn = CompanionEventTurn });
+        session.Failed += (_, error) => Emit("failure", new { error.Code, error.Message, turn = CompanionEventTurn });
         meter = host.DispatcherQueue.CreateTimer();
         meter.Interval = TimeSpan.FromMilliseconds(100);
         int consentTicks=0;
@@ -426,8 +437,9 @@ public static class CodyEngineBridge
                         bool speak = request.TryGetProperty("speak", out var speakValue) ? speakValue.GetBoolean() : host.Services.Settings.LibraryModeEnabled;
                         CodyDrawingScope.ForRequest(text);
                         var drawingBaseline = CodyAnswerVisuals.Before(host);
-                        if (capability == null) await session.SubmitTextAsync(text,speak,CodyAttachments.Paths(request));
-                        else await session.SubmitTextWithCapabilityAsync(text,speak,CodyAttachments.Paths(request),capability);
+                        await WithCompanionTurn(turn, () => capability == null
+                            ? session.SubmitTextAsync(text,speak,CodyAttachments.Paths(request))
+                            : session.SubmitTextWithCapabilityAsync(text,speak,CodyAttachments.Paths(request),capability));
                         if (textStart != textStartGeneration) return new { cancelled = true };
                         return new { text = session.ResponseText, audioPlaybackStarts = session.AudioPlaybackBeganCount,
                             wordImages = CodyAnswerVisuals.Save(host, drawingBaseline) };
@@ -504,7 +516,7 @@ public static class CodyEngineBridge
                         if(Text("turn",turn)!=turn||voiceEnding)return new { cancelled = true };
                         int voiceEnd=voiceStartGeneration;
                         voiceEnding = true; routedUtility = null;voiceControlStopped=false;
-                        try { await session.EndPushToTalkAsync(); }
+                        try { await WithCompanionTurn(turn, session.EndPushToTalkAsync); }
                         catch(OperationCanceledException) when(routedUtility != null||voiceControlStopped) { }
                         finally { if(voiceEnd==voiceStartGeneration)voiceEnding = false; }
                         if(voiceEnd!=voiceStartGeneration)return new { cancelled = true };
@@ -623,8 +635,17 @@ public static class CodyEngineBridge
         }
     }
 
+    private static async Task WithCompanionTurn(string owner, Func<Task> action)
+    {
+        string previous = companionTurn.Value;
+        companionTurn.Value = owner;
+        try { await action(); }
+        finally { companionTurn.Value = previous; }
+    }
+
     private static async Task<object> SpeakFast(string text)
     {
+        string owner = turn;
         text=CodyIdentity.ForSpeech(CodyCommunication.ChatReplyForSpeech(text));
         StopSpeech();
         if(!host.Services.Auth.IsSignedIn) return new { spoken = false, cached = false };
@@ -653,7 +674,7 @@ public static class CodyEngineBridge
                 host.Services.Audio.Enqueue(pcm);
                 if (subtitle != null) subtitlePlayback.Enqueue(subtitle);
                 cachedSpeaking = true; cachedPlaybacks++;
-                Emit("phase", new { state = "Responding", turn });
+                Emit("phase", new { state = "Responding", turn = owner });
                 Log.Info("cody-speed", $"cached confirmation queued in {clock.ElapsedMilliseconds} ms ({pcm.Length} bytes)");
                 while(host.Services.Audio.Buffered > TimeSpan.Zero) await Task.Delay(15, token);
                 spoken = true;
@@ -661,7 +682,7 @@ public static class CodyEngineBridge
             else
             {
                 if(path != null && !hit) recording = CodyCachedAudio.Current.BeginRecording();
-                spoken = await session.AnnounceAsync(text, showAtCursor: false, ct: token);
+                await WithCompanionTurn(owner, async () => { spoken = await session.AnnounceAsync(text, showAtCursor: false, ct: token); });
             }
             return new { spoken, cached = playCached, elapsedMs = clock.ElapsedMilliseconds };
         }
@@ -672,7 +693,7 @@ public static class CodyEngineBridge
             {
                 customSpeech = cachedSpeaking = false;
                 speechCancellation = null;
-                Emit("phase", new { state = "Idle", turn });
+                if(owner == turn)Emit("phase", new { state = "Idle", turn = owner });
             }
         }
     }

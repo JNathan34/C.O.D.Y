@@ -1,4 +1,4 @@
-# Watches voice modifiers and pointer presses; Electron owns the Ctrl+Alt shortcuts.
+# Watches voice modifiers, the microphone shortcut and pointer presses.
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System;
@@ -28,7 +28,23 @@ public static class CodyModifierKeys {
     private static readonly MouseHook callback = OnMouse;
     private static readonly MouseHook keyboardCallback = OnKeyboard;
     private static bool altGrHeld, altGrUsed;
+    private static bool mHeld, muteChord;
     private static uint altGrStarted;
+    private static bool IsDown(int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; }
+    private static bool HandleMuteKey(bool down, bool up) {
+        if (down && !mHeld) {
+            mHeld = true;
+            muteChord = IsDown(0x11) && IsDown(0x12) && !IsDown(0xA5)
+                && !IsDown(0x10) && !IsDown(0x5B) && !IsDown(0x5C);
+            if (muteChord) presses.Enqueue("MUTE_PRESS");
+        }
+        bool consumed = muteChord;
+        if (up) {
+            mHeld = muteChord = false;
+            presses.Enqueue("MUTE_RELEASE");
+        }
+        return consumed;
+    }
     private static IntPtr OnKeyboard(int code, IntPtr message, IntPtr data) {
         if (code >= 0) {
             int key = Marshal.ReadInt32(data), kind = message.ToInt32();
@@ -36,6 +52,7 @@ public static class CodyModifierKeys {
             uint time = unchecked((uint)Marshal.ReadInt32(data, 12));
             bool down = kind == 0x0100 || kind == 0x0104;
             bool up = kind == 0x0101 || kind == 0x0105;
+            if (key == 0x4D && HandleMuteKey(down, up)) return new IntPtr(1);
             if (key == 0x48 && up) presses.Enqueue("VISIBILITY_RELEASE");
             if (key == 0x50 && up) presses.Enqueue("PIN_RELEASE");
             // Only physical taps: automation must never send a quick message.
@@ -105,11 +122,12 @@ public static class CodyModifierKeys {
 '@
 $held = $false
 $shortcutChord = $false
-$muteKeyHeld = $false
 [CodyModifierKeys]::StartPointerWatch()
 try {
+    [Console]::Out.WriteLine('WATCH_READY'); [Console]::Out.Flush()
     while ($true) {
         while ($press = [CodyModifierKeys]::NextPointerPress()) {
+            if ($press -eq 'MUTE_PRESS') { $shortcutChord = $true; $held = $false }
             [Console]::Out.WriteLine($press); [Console]::Out.Flush()
         }
         $ctrl = (([int][CodyModifierKeys]::GetAsyncKeyState(0x11)) -band 0x8000) -ne 0
@@ -118,14 +136,11 @@ try {
         $altGr = (([int][CodyModifierKeys]::GetAsyncKeyState(0xA5)) -band 0x8000) -ne 0
         $both = $ctrl -and $alt -and -not $altGr
         $chatKey = (([int][CodyModifierKeys]::GetAsyncKeyState(0x43)) -band 0x8000) -ne 0
-        $muteKey = (([int][CodyModifierKeys]::GetAsyncKeyState(0x4D)) -band 0x8000) -ne 0
         $visibilityKey = (([int][CodyModifierKeys]::GetAsyncKeyState(0x48)) -band 0x8000) -ne 0
         $pinKey = (([int][CodyModifierKeys]::GetAsyncKeyState(0x50)) -band 0x8000) -ne 0
         $clearKey = (([int][CodyModifierKeys]::GetAsyncKeyState(0x58)) -band 0x8000) -ne 0
-        if ($muteKeyHeld -and -not $muteKey) { [Console]::Out.WriteLine('MUTE_RELEASE'); [Console]::Out.Flush() }
-        $muteKeyHeld = $muteKey
         if (-not $both) { $shortcutChord = $false }
-        if ($both -and ($chatKey -or $muteKey -or $visibilityKey -or $pinKey -or $clearKey) -and -not $shortcutChord) {
+        if ($both -and ($chatKey -or $visibilityKey -or $pinKey -or $clearKey) -and -not $shortcutChord) {
             $shortcutChord = $true
             $held = $false
             [Console]::Out.WriteLine('CANCEL')

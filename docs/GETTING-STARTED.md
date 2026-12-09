@@ -8,6 +8,8 @@ Open the app from Start or its desktop shortcut. Use the connection controls in 
 
 Paste a picture into the chat composer, drop a file, or use the attachment button. Add a question or send the file by itself. The built-in assistant supports images and extracts text from supported Word documents, PowerPoint slides, PDFs with selectable text, spreadsheets, and plain-text files.
 
+While C.O.D.Y. is writing or speaking a reply, press **Enter** or click **Send** to interrupt it and send your follow-up in the same conversation. The part of the reply you already received stays in chat.
+
 Provider accounts, subscriptions and usage allowances are separate from C.O.D.Y. A successful app installation does not create those accounts.
 
 ## Voice and computer controls
@@ -22,7 +24,7 @@ Press **Ctrl + Alt + M** to mute or unmute C.O.D.Y. The same switch is under **S
 
 While muted, the mascot shows a coral microphone with a line drawn across it. Unmuting briefly shows a blue microphone with sound waves for about 1.25 seconds before the normal mascot returns. Reduced-motion settings use a static indicator. The developer animation studio includes isolated previews of both states.
 
-The shortcut works outside C.O.D.Y. when Windows can register it. If another application has reserved the shortcut, the focused C.O.D.Y. window provides a fallback; the Settings switch is also available. This feature is included in 0.15.6 with its updated native engine.
+The shortcut works when another window has focus. If the Windows keyboard listener is unavailable, use the shortcut in the focused C.O.D.Y. window or use the Settings switch.
 
 ### Windows settings commands in the current source
 

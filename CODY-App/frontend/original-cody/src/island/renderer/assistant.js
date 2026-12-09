@@ -260,7 +260,10 @@
     $('new-chat').disabled=app.busy;
     $('core-history').disabled=app.busy;
     renderHistory();
-    $('core-stop').hidden=!app.busy;$('panel-send').hidden=app.busy;island.updateInput();
+    $('core-stop').hidden=!app.busy;
+    const sendButton=$('panel-send'),label=app.busy?'Send and interrupt response':'Send message';
+    sendButton.title=label;sendButton.setAttribute('aria-label',label);
+    island.updateInput();
   }
   function renderPermissions(){
     const permission=app.data.settings.computerControl||{};
@@ -295,22 +298,21 @@
     sendingMessage=true;
     try{return await sendRequest(options);}finally{sendingMessage=false;}
   }
-  async function sendRequest({text,mention}={}){
-    if(app.busy)return;
+  async function sendRequest({text,mention,interrupt=false}={}){
+    if(app.busy&&!interrupt)return;
     let chatId=app.data.activeChatId;
     text=text.trim();
     const capabilityId=mention?.id;
     await window.CODYAttachments?.ready();
-    if(app.busy||chatId!==app.data.activeChatId)return;
+    if((app.busy&&!interrupt)||chatId!==app.data.activeChatId)return;
     if(!text&&!window.CODYAttachments?.state().items.length)return;
-    voice?.stopSpeech(); // a new request owns a new utterance and visual timeline
     if(!chatId){
       const chat=await api.newChat();
       chatId=chat.id;
       if(!app.data.chats.some(item=>item.id===chat.id))app.data.chats.unshift(chat);
       app.data.activeChatId=chat.id;
     }
-    const result=await api.sendMessage({chatId,text,mode:app.mode,...(capabilityId?{capabilityId,mention}:{})});
+    const result=await api.sendMessage({chatId,text,mode:app.mode,...(interrupt?{interrupt:true}:{}),...(capabilityId?{capabilityId,mention}:{})});
     if(result?.error||result?.blocked){note(result.error||'Request blocked');return result;}
     if(result?.started){
       if(chatId===app.data.activeChatId)island.messageSent();
@@ -322,7 +324,7 @@
     if(app.busy||sendingMessage){note('C.O.D.Y. is busy. Tap AltGr again when ready.');return;}
     try{await send({text});}catch(error){note(error.message);}
   };
-  island.onPrompt=(text,mention)=>send({text,mention});
+  island.onPrompt=(text,mention)=>send({text,mention,interrupt:true});
   function applyConversations(data){
     const previous=app.data.activeChatId;
     const switched=previous!==data.activeChatId;
@@ -432,7 +434,7 @@
   $('history-search').addEventListener('input',renderHistory);
   $('history-new').addEventListener('click',()=>void island.onNewChat());
   $('history-close').addEventListener('click',()=>island.setActiveView('chat'));
-  $('core-stop').addEventListener('click',async()=>{try{await voice.cancel();await api.stop();}catch(error){note(error.message);}});
+  $('core-stop').addEventListener('click',()=>void voice.cancel());
   $('core-connect')?.addEventListener('click',async()=>{try{await api.connectionSignIn();await connection();}catch(error){note(error.message);}});
   $('core-check')?.addEventListener('click',()=>void connection());
   $('core-firefox-check')?.addEventListener('click',()=>void firefox());

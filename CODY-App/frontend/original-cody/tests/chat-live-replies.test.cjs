@@ -12,13 +12,16 @@ test('a growing spoken reply follows the bottom using the position before the up
  log.scrollTop=20;context.updateMessage('chat','reply',' More text',true);assert.equal(log.scrollTop,20);assert.ok(message.text.endsWith(' More text'));
 });
 
-test('the chat composer stays editable while an active reply is spoken',async()=>{
+test('the chat composer can send a follow-up while a reply is speaking',async()=>{
  const renderer=file=>fs.readFileSync(path.join(__dirname,'../src/island/renderer',file),'utf8');
  const assistant=renderer('assistant.js'),ui=renderer('ui.js');
- const input={value:'',disabled:false,style:{},scrollHeight:24},sendButton={};
+ const input={value:'',disabled:false,style:{},scrollHeight:24},sendButton={setAttribute(name,value){this[name]=value;}},sent=[];
  const elements={'quick-input':input,'panel-send':sendButton,'core-stop':{},'new-chat':{},'core-history':{}};
- const island={getState:()=>'speaking',updateInput:()=>context.updateInput()};
- const context={app:{},island,$:id=>elements[id],input,sendButton,submittingPrompt:false,renderHistory(){},window:{CODYIsland:island}};
+ const island={getState:()=>'speaking',updateInput:()=>context.updateInput(),managedChat:true,conversationId:()=> 'chat',
+  onPrompt:async text=>{sent.push(text);return {started:true,chatId:'chat'};}};
+ const context={app:{},island,$:id=>elements[id],input,sendButton,submittingPrompt:false,renderHistory(){},
+  document:{dispatchEvent(){}},CustomEvent:class{},composerStatus:{},state:'speaking',setState(){},
+  window:{CODYIsland:island,CODYInlineComposer:{snapshot:()=>({text:input.value,mention:null}),restore:()=>{input.value='';}}}};
  vm.runInNewContext(assistant.slice(assistant.indexOf('  function busy('),assistant.indexOf('  function renderPermissions(')),context);
  vm.runInNewContext(ui.slice(ui.indexOf('  function updateInput('),ui.indexOf('  function clearTransition(')),context);
  vm.runInNewContext(ui.slice(ui.indexOf('  async function sendPrompt('),ui.indexOf('  // Preferences shown here')),context);
@@ -26,14 +29,16 @@ test('the chat composer stays editable while an active reply is spoken',async()=
  context.busy(true);
  assert.equal(input.disabled,false);
  assert.equal(elements['core-stop'].hidden,false);
+ assert.equal(sendButton['aria-label'],'Send and interrupt response');
+ assert.equal(sendButton.disabled,true);
  input.value='My follow-up';
  context.updateInput();
- assert.equal(sendButton.disabled,true);
- await context.sendPrompt();
- assert.equal(input.value,'My follow-up');
- context.busy(false);
- assert.equal(input.value,'My follow-up');
  assert.equal(sendButton.disabled,false);
+ await context.sendPrompt();
+ assert.deepEqual(sent,['My follow-up']);
+ assert.equal(input.value,'');
+ context.busy(false);
+ assert.equal(sendButton['aria-label'],'Send message');
 });
 
 function rendererVoice(cancel,begin){

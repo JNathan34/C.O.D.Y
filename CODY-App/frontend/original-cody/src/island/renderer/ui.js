@@ -168,7 +168,7 @@
     input.focus();
   }
   function updateInput(){
-    sendButton.disabled=submittingPrompt||(!input.value.trim()&&!window.CODYAttachments?.state().items.length)||Boolean(window.CODYIsland?.backendBusy);
+    sendButton.disabled=submittingPrompt||(!input.value.trim()&&!window.CODYAttachments?.state().items.length);
     input.style.height='24px';input.style.height=Math.min(input.scrollHeight,82)+'px';
   }
   function clearTransition() {

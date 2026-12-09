@@ -47,7 +47,6 @@ contextBridge.exposeInMainWorld('assistant',{
   voice:{
     begin:()=>ipcRenderer.invoke('native-begin'),
     end:()=>ipcRenderer.invoke('native-end'),
-    stopSpeech:()=>ipcRenderer.invoke('native-stop-speech'),
     preview:()=>ipcRenderer.invoke('native-preview'),
     voices:engine=>ipcRenderer.invoke('voice-voices',engine),
     install:engine=>ipcRenderer.invoke('voice-install',engine),

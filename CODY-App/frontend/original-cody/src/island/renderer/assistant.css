@@ -218,6 +218,7 @@ body.panel-open:not(.settings-open) .composer{min-height:76px;padding:9px 10px 8
 #quick-input::placeholder{color:#898d99}
 .composer-bottom{justify-content:flex-start;gap:5px}
 #panel-send,#core-stop{margin-left:auto;flex-shrink:0}
+#core-stop:not([hidden])+#panel-send{margin-left:0}
 #panel-send[hidden],#core-stop[hidden]{display:none}
 #mic-status{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px}
 .integration-note:not(:empty){padding-top:7px;max-height:30px;overflow:auto;color:#a4a8b4}

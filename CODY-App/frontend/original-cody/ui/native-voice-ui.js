@@ -57,7 +57,6 @@
       if(!opening||opening.begin)await api.voice.cancel().catch(report);
       setPhase('idle');
     }
-    function stopSpeech(){void api.voice.stopSpeech().catch(()=>{});}
     api.on('native-phase',data=>{
       // Stopping the previous reply can emit Idle before the new capture starts.
       if(opening&&(!opening.begin||opening.cancelled||(opening.released&&data.state==='Listening')))return;
@@ -76,7 +75,7 @@
     if(bindMicrophone)mic?.addEventListener('click',()=>{if(phase==='listening')void release();else void press();});
     document.addEventListener('keydown',event=>{if(event.key==='Escape'&&phase!=='idle')void cancel();});
     render();const initialized=refresh().catch(report);
-    return {render,refresh,initialized,press,release,cancel,stopSpeech,getPhase:()=>phase};
+    return {render,refresh,initialized,press,release,cancel,getPhase:()=>phase};
   }
   window.CODYVoice={attach};
 })();

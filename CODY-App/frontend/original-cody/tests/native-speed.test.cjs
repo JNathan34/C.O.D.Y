@@ -39,6 +39,64 @@ test('a stale native failure cannot finish the current conversation turn',async(
   assert.equal(s.messages.at(-1).text,'New answer');
 });
 
+test('a sent follow-up stops a streaming reply before starting its replacement',async()=>{
+  const s=setup(),requests=[];
+  let confirmStop;
+  s.engine.request=async(command,args)=>{
+    s.calls.push({command,args});
+    if(command==='cancel')return new Promise(resolve=>{confirmStop=resolve;});
+    if(command==='submit')return new Promise(resolve=>requests.push({turn:args.turn,resolve}));
+    return {};
+  };
+  await s.invoke('send-message',{chatId:'chat',text:'First question'});
+  const old=requests[0];
+  s.engine.status.state='Responding';
+  s.engine.emit('response',{turn:old.turn,text:'Partial answer'});
+  const submit=s.invoke('send-message',{chatId:'chat',text:'New question',interrupt:true});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(requests.length,1);
+  assert.equal(s.calls.filter(call=>call.command==='cancel').length,1);
+  const duplicate=await s.invoke('send-message',{chatId:'chat',text:'Duplicate',interrupt:true});
+  assert.match(duplicate.error,/already being sent/);
+  s.engine.emit('response',{turn:old.turn,text:'Late part of old answer'});
+  confirmStop({cancelled:true});
+  assert.equal((await submit).started,true);
+  assert.equal(requests.length,2);
+  const next=requests[1];
+  s.engine.emit('response',{turn:old.turn,text:'A stale answer'});
+  s.engine.emit('failure',{turn:old.turn,Message:'Cancelled old request'});
+  old.resolve({text:'Old final answer'});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(s.invoke('state').busy,true);
+  next.resolve({text:'New answer'});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(s.messages.map(message=>message.text),['First question','Partial answer','New question','New answer']);
+  assert.equal(s.invoke('state').busy,false);
+});
+
+test('an invalid follow-up leaves the current reply running',async()=>{
+  const s=setup();
+  s.engine.request=async(command,args)=>{
+    s.calls.push({command,args});
+    if(command==='submit')return new Promise(()=>{});
+    return {};
+  };
+  await s.invoke('send-message',{chatId:'chat',text:'First question'});
+  const result=await s.invoke('send-message',{chatId:'chat',text:'   ',interrupt:true});
+  assert.match(result.error,/Enter a message/);
+  assert.equal(s.invoke('state').busy,true);
+  assert.equal(s.calls.some(call=>call.command==='cancel'),false);
+});
+
+test('new messages also stop spoken confirmations after their text has finished',async()=>{
+  const s=setup();
+  await s.invoke('send-message',{chatId:'chat',text:'turn the volume up'});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(s.invoke('state').busy,false);
+  await s.invoke('send-message',{chatId:'chat',text:'New question',interrupt:true});
+  assert.deepEqual(s.calls.map(call=>call.command),['speak','cancel','submit']);
+});
+
 test('double release shares one finalization and cancellation drops the late transcript',async()=>{
   const s=setup();
   let resolveEnd,resolveCancel;

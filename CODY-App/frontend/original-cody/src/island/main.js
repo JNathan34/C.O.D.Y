@@ -89,6 +89,7 @@ let chatShortcutRegistered=false;
 let pinShortcutRegistered=false,pinShortcutHeld=false;
 let clearDrawingsShortcutRegistered=false,clearDrawingsListener=null;
 let muteShortcutRegistered=false,muteShortcutHeld=false;
+let modifierListenerReady=false;
 let visibilityShortcutRegistered=false,visibilityShortcutHeld=false;
 let forcedVisible = false;
 let hoverVisible = false;
@@ -522,8 +523,11 @@ function createIsland() {
       }
     }
     if(input.code==='KeyM'){
-      if(input.type==='keyUp')handleHotkey('mute-up');
-      if(input.control&&input.alt&&!input.shift&&!input.meta){event.preventDefault();if(!muteShortcutRegistered&&input.type==='keyDown'&&!input.isAutoRepeat)handleHotkey('mute');}
+      if(!modifierListenerReady&&input.type==='keyUp')handleHotkey('mute-up');
+      if(!modifierListenerReady&&!muteShortcutRegistered&&input.type==='keyDown'&&!input.isAutoRepeat&&
+         input.key?.toLowerCase()==='m'&&input.control&&input.alt&&!input.shift&&!input.meta){
+        event.preventDefault();handleHotkey('mute');
+      }
     }
     if(input.code==='KeyP'){
       if(input.type==='keyUp')handleHotkey('pin-up');
@@ -641,7 +645,18 @@ function mount(){
       if(!clearDrawingsShortcutRegistered)console.warn('CODY: Ctrl+Alt+X is unavailable globally; using focused-window fallback.');
     }
   }
-  if(!initialized){readSettings();setupIpc();startWifiWatcher();screen.on('display-metrics-changed',recoverVisibility);screen.on('display-added',recoverVisibility);screen.on('display-removed',recoverVisibility);powerMonitor.on('resume',recoverVisibility);powerMonitor.on('unlock-screen',recoverVisibility);visibilityTimer=setInterval(recoverVisibility,250);chatShortcutRegistered=globalShortcut.register('Control+Alt+C',()=>handleHotkey('chat'));if(!chatShortcutRegistered)console.warn('CODY: Ctrl+Alt+C is already registered by another application; using focused-window fallback.');muteShortcutRegistered=globalShortcut.register('Control+Alt+M',()=>handleHotkey('mute'));if(!muteShortcutRegistered)console.warn('CODY: Ctrl+Alt+M is already registered by another application; using focused-window fallback.');initialized=true;}
+  if(!initialized){
+    readSettings();setupIpc();startWifiWatcher();
+    screen.on('display-metrics-changed',recoverVisibility);screen.on('display-added',recoverVisibility);screen.on('display-removed',recoverVisibility);
+    powerMonitor.on('resume',recoverVisibility);powerMonitor.on('unlock-screen',recoverVisibility);
+    visibilityTimer=setInterval(recoverVisibility,250);
+    chatShortcutRegistered=globalShortcut.register('Control+Alt+C',()=>handleHotkey('chat'));
+    if(!chatShortcutRegistered)console.warn('CODY: Ctrl+Alt+C is already registered by another application; using focused-window fallback.');
+    // Windows handles mute in the keyboard hook so a quick release or an
+    // accelerator registered by another app cannot leave our toggle latched.
+    if(process.platform!=='win32')muteShortcutRegistered=globalShortcut.register('Control+Alt+M',()=>handleHotkey('mute'));
+    initialized=true;
+  }
   if(!islandWindow||islandWindow.isDestroyed())createIsland();
   return islandWindow;
 }
@@ -660,6 +675,8 @@ function stop(){
 function onClearDrawings(listener){clearDrawingsListener=listener;}
 function onStateChanged(listener){stateListeners.add(listener);listener(state);return ()=>stateListeners.delete(listener);}
 function handleHotkey(action){
+  if(action==='listener-ready'){modifierListenerReady=true;muteShortcutHeld=false;return;}
+  if(action==='listener-offline'){modifierListenerReady=false;muteShortcutHeld=false;return;}
   if(action==='clear-drawings'){clearDrawingsListener?.();return;}
   if(action==='pin-up'){pinShortcutHeld=false;return;}
   if(action==='chat-pin'){

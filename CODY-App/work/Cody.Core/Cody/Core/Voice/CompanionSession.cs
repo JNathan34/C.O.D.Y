@@ -2056,7 +2056,7 @@ public sealed class CompanionSession : ICompanionSession, IAsyncDisposable
 			lineGeneratedSeconds.Clear();
 			lastTurnWasTyped = request.Typed;
 			lastTurnAnsweredInText = request.AnswersInText;
-			if (request.AttachedFilePaths.Count > 0) responseText = "";
+			responseText = "";
 		}
 		Interlocked.Increment(ref activeTurnCount);
 		if (prefetched == null)
@@ -2342,25 +2342,21 @@ public sealed class CompanionSession : ICompanionSession, IAsyncDisposable
 			{
 				lock (gate)
 				{
-					if (turnCancellation == cancellation)
+					flag = generation == turnGeneration && turnCancellation == cancellation;
+					if (flag)
 					{
 						turnCancellation = null;
 					}
 				}
-				flag = Volatile.Read(in activeTurnCount) == 0;
-				if (flag)
-				{
-					VoiceState voiceState = State;
-					bool flag2 = (uint)(voiceState - 2) <= 1u;
-					flag = flag2;
-				}
-				if (flag)
+				// A cancelled reply may still be unwinding. Only the current
+				// turn owns the phase even when an older turn is still counted.
+				if (flag && State is VoiceState.Processing or VoiceState.Responding)
 				{
 					if (State == VoiceState.Processing)
 					{
 						NotifyTerminating();
 					}
-					SetState(VoiceState.Idle);
+					SetState(VoiceState.Idle, turnGeneration);
 				}
 				TurnCompleted?.Invoke(this, metrics.ToMetrics(request.Typed, request.TranscriptMs, request.Capture?.CaptureMs ?? 0, firstAudioMs));
 				Log.Info("Companion", "turn timings: " + metrics.Describe(firstAudioMs));
@@ -4724,12 +4720,12 @@ public sealed class CompanionSession : ICompanionSession, IAsyncDisposable
 		}
 	}
 
-	private void SetState(VoiceState next)
+	private void SetState(VoiceState next, long? expectedGeneration = null)
 	{
 		string customStatus;
 		lock (gate)
 		{
-			if (state == next)
+			if (state == next || (expectedGeneration.HasValue && generation != expectedGeneration.Value))
 			{
 				return;
 			}

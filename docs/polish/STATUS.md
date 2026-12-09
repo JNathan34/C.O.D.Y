@@ -148,3 +148,7 @@ The v0.15.46 review build adds a local drawing picker. The Windows fixture at 20
 ## Update progress
 
 The Updates card keeps download progress beside the update status. An isolated per-user Windows installer showed advancing progress with both the legacy silent arguments and the new visible handoff. The app launch check detected the Setup lock in both runs, and Setup released it and relaunched the fixture exactly once per run. The Electron UI fixture passed at 720 and 1200 px. The local x64 and ARM64 packages in `CODY-App/dist/update-progress-review` passed installer and updater metadata checks. The installed C.O.D.Y. profile and all-users upgrades were outside this verification.
+
+## Microphone shortcut and chat follow-ups
+
+A Windows fixture sent rapid Ctrl+Alt+M chords with another owned window in focus. The app accepted one toggle per press, and the native engine confirmed mute and unmute in an isolated profile. The desktop chat fixture used Enter and the Send button while a simulated native reply was speaking. The previous reply stopped, its visible text stayed in chat, and late output did not change the new reply. The native engine build and 639 JavaScript tests passed.
