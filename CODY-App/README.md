@@ -37,10 +37,10 @@ The current app no longer depends on the old `CODY-Integrated` project folder. I
 
 [Earlier development notes](docs/DEVELOPMENT-NOTES.md) describe the history of this project. Paths in those notes reflect the earlier layout.
 
-## Assistant AI selection
+## Assistant connection and usage
 
 Settings → Agents → Claude Code Usage shows the signed-in account's used and remaining agent messages, conversation allowance, and reset date. It refreshes on opening the page and once a minute while visible, with a manual Refresh usage button. Failed refreshes identify cached account data or show an unavailable state.
 
-Settings → Agents → Assistant AI selects Claude, ChatGPT Codex or ChatGPT for new typed and spoken requests. Claude keeps the existing connection. Both GPT routes request `gpt-6.1-sol` with `medium` reasoning and reject unavailable selections rather than choosing a different model. Codex uses ChatGPT account sign-in; the ChatGPT option uses the separate web session. Local utility commands retain their direct routes. Native background jobs and attached-file requests currently remain with Claude. See the repository README for installation and setup.
+The bundled HeyClicky engine serves chat, speech and file requests. Local utility commands have direct routes. Existing conversations keep their history when an older profile is opened. The default profile is `%APPDATA%\CODY-Integrated`. For development acceptance, set `CODY_PROFILE_DIR` to a new writable folder before launching.
 
 GitHub Releases updates are configured for installed Windows builds. See [GitHub update and release instructions](docs/GITHUB-UPDATES.md).

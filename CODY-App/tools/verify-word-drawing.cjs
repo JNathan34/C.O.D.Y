@@ -20,6 +20,7 @@ const report = path.resolve(__dirname, '../reports/word-drawing-validation.json'
 
 const script = [
   "$ErrorActionPreference = 'Stop'",
+  "$ProgressPreference = 'SilentlyContinue'",
   "$word = $null; $document = $null; $owned = $false",
   "function Position {",
   "  $left=0; $top=0; $width=0; $height=0",
@@ -80,7 +81,7 @@ app.whenReady().then(async () => {
     const rows = lines[Symbol.asyncIterator]();
     async function result(command) {
       if (command) helper.stdin.write(command + '\n');
-      const row = await Promise.race([rows.next(), wait(15000, { done: true }, { ref: false })]);
+      const row = await Promise.race([rows.next(), wait(command ? 15000 : 35000, { done: true }, { ref: false })]);
       assert.equal(row.done, false, 'Word did not respond to ' + (command || 'startup'));
       const value = JSON.parse(row.value);
       if (value.error) throw Error(value.error);

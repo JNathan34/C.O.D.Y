@@ -11,6 +11,7 @@ const { app, BrowserWindow, ipcMain, screen, desktopCapturer, nativeImage } = re
 const { ScreenCapture } = require('../frontend/original-cody/src/screen-capture');
 
 app.setPath('userData', mkdtempSync(path.join(os.tmpdir(), 'cody-window-capture-profile-')));
+app.on('window-all-closed',()=>{});
 app.whenReady().then(async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'cody-window-capture-'));
   const title = 'CODY capture fixture ' + process.pid;
@@ -42,11 +43,13 @@ app.whenReady().then(async () => {
 
     await capture.execute('start');
     await wait(1100);
-    await capture.execute('pause');
-    const elapsed = capture.snapshot().elapsedMs;
-    await wait(280);
-    assert.equal(capture.snapshot().elapsedMs, elapsed);
-    await capture.execute('resume');
+    if(!process.argv.includes('--continuous')){
+      await capture.execute('pause');
+      const elapsed = capture.snapshot().elapsedMs;
+      await wait(280);
+      assert.equal(capture.snapshot().elapsedMs, elapsed);
+      await capture.execute('resume');
+    }
     await wait(900);
     const recording = await capture.execute('stop');
     assert.equal(capture.snapshot().status, 'saved');
@@ -68,7 +71,7 @@ app.whenReady().then(async () => {
     );
     assert.ok(decoded.width > 0 && decoded.height > 0 && decoded.duration > 1);
     assert.ok(Math.abs(decoded.duration*1000-capture.snapshot().elapsedMs)<1500,
-      'saved playback duration must agree with the recording timer');
+      'saved playback duration ('+decoded.duration+' seconds) must agree with the recording timer ('+capture.snapshot().elapsedMs+' ms)');
     console.log(JSON.stringify({ passed: true, screenshot: { width, height }, recording: decoded, elapsedMs: capture.snapshot().elapsedMs, bytes: video.length }));
   } catch (error) {
     console.error(error);

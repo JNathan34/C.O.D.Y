@@ -15,7 +15,7 @@
 
 C.O.D.Y. brings chat, voice controls and background tasks into an animated desktop island. It combines an Electron interface with a bundled Windows engine for computer controls, screen capture, browser connections and visual tools.
 
-**Current release: 0.15.43 · Windows x64 and ARM64 · Early development**
+**Published release: 0.15.44 · Windows x64 and ARM64 · Early development**
 
 <p align="center">
   <img src="docs/screenshots/showcase-jet-engine.png" width="650" alt="C.O.D.Y.-generated 3D turbofan cutaway with a silver intake, amber compressor stages and a blue casing">
@@ -25,17 +25,17 @@ C.O.D.Y. brings chat, voice controls and background tasks into an animated deskt
 ## Install
 
 1. Open the [latest release](https://github.com/JNathan34/C.O.D.Y/releases/latest).
-2. Choose **C.O.D.Y-Setup-0.15.43-x64.exe** for Intel/AMD PCs or **C.O.D.Y-Setup-0.15.43-arm64.exe** for ARM/Snapdragon PCs. Each installer contains one application architecture.
+2. Choose **C.O.D.Y-Setup-0.15.44-x64.exe** for Intel/AMD PCs or **C.O.D.Y-Setup-0.15.44-arm64.exe** for ARM/Snapdragon PCs. The ARM64 installer uses ARM64 Electron with a bundled x64 engine.
 3. Open C.O.D.Y., connect your preferred AI service and review the app permissions.
 
-The installer is currently unsigned. Windows may show its publisher as unknown. AI providers require their own accounts; provider subscriptions and paid usage are not included.
+The installer is currently unsigned. Windows may show its publisher as unknown. AI requests use the C.O.D.Y. account connection. An installation does not include a subscription or paid usage.
 
 Once this version is installed, **Settings → Updates** can check GitHub, download a newer release and restart to install it. Automatic checks run at startup and every six hours. You choose when to download and restart. Your conversations and settings stay in their existing profile.
 
 ## What you can do
 
 - **Talk or type.** Use voice input, spoken responses and the desktop island, with local wake-word support.
-- **Choose an assistant.** Connect Claude, ChatGPT Codex or ChatGPT. Background tasks use the native Claude connection.
+- **Connect C.O.D.Y.** Sign in to the built-in HeyClicky connection for chat and voice. Settings → Agents shows the Claude Code account and usage for background work.
 - **Ask about files in chat.** Paste a picture, drop a file, or use the attachment button to ask about documents, slides, text files and images.
 - **Work in the background.** Start tasks, inspect their progress and open their outputs.
 - **Control Windows.** Use permission-controlled app, audio, window, clipboard, file and computer actions. Press **Esc** to stop computer control.
