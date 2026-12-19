@@ -8,7 +8,8 @@ const rcedit=path.join(root,'node_modules/electron-winstaller/vendor/rcedit.exe'
 function exe(relative,target,title){const input=path.join(base,relative),output=path.join(runtime,target);owned(output);fs.mkdirSync(path.dirname(output),{recursive:true});fs.copyFileSync(input,output);const args=[output,'--set-icon',icon,'--set-file-version',fileVersion,'--set-product-version',fileVersion];for(const [key,value]of Object.entries({CompanyName:'CODY',ProductName:title,FileDescription:title,InternalName:path.basename(target,'.exe'),OriginalFilename:path.basename(target)}))args.push('--set-version-string',key,value);const p=spawnSync(rcedit,args,{windowsHide:true,encoding:'utf8'});if(p.status!==0)throw Error('CODY executable branding failed: '+p.stderr);brandExecutableIcon(output,icon);}
 exe('HeyClicky.exe','CODYEngine.exe','CODY Engine');exe('ClickyBrowserHost/ClickyBrowserHost.exe','BrowserHost/CODYBrowserHost.exe','CODY Browser Host');
 fs.cpSync(path.join(base,'ClickyBrowserExtension'),path.join(runtime,'CODYBrowserExtension'),{recursive:true});fs.copyFileSync(path.join(base,'ClickyBrowserExtensionID.txt'),path.join(runtime,'CODYBrowserExtensionID.txt'));
-for(const name of ['HeyClicky.exe','ClickyBrowserHost','ClickyBrowserExtension','ClickyBrowserExtensionID.txt']){const file=path.join(runtime,name);owned(file);fs.rmSync(file,{recursive:true,force:true});}
+// The native helper still reads the original ID filename to validate the browser origin.
+for(const name of ['HeyClicky.exe','ClickyBrowserHost','ClickyBrowserExtension']){const file=path.join(runtime,name);owned(file);fs.rmSync(file,{recursive:true,force:true});}
 require('./brand-browser-extension.cjs');
 console.log('CODY process names, executable properties, icons and browser resources prepared.');
 

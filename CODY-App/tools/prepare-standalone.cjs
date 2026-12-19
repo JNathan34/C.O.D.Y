@@ -21,6 +21,7 @@ required.push(...['encoder.onnx','decoder.onnx','joiner.onnx','tokens.txt'].map(
 for(const name of required)if(!fs.existsSync(path.join(root,'run/current',name)))throw Error('Missing bundled engine dependency: '+name);
 function files(directory){return fs.readdirSync(directory,{withFileTypes:true}).flatMap(item=>item.isDirectory()?files(path.join(directory,item.name)):[path.join(directory,item.name)]);}
 const runtime=path.join(root,'run/current');
+if(!fs.readFileSync(path.join(runtime,'CODYBrowserExtensionID.txt')).equals(fs.readFileSync(path.join(runtime,'ClickyBrowserExtensionID.txt'))))throw Error('Browser helper and engine extension IDs must match.');
 execFileSync('dotnet',['run','--project',path.join(__dirname,'drawing-wheel-patch/DrawingWheelPatch.csproj'),'--',path.join(runtime,'HeyClicky.Platform.dll'),'--verify'],{stdio:'inherit',windowsHide:true});
 const manifest=files(runtime).filter(file=>!file.endsWith('.log')&&!file.endsWith('.pdb')&&!/\.before-drawing-/.test(path.basename(file))&&!path.relative(runtime,file).startsWith('CodexRuntime'+path.sep)).map(file=>({path:path.relative(runtime,file).replaceAll('\\','/'),size:fs.statSync(file).size,sha256:crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')}));
 fs.writeFileSync(path.join(root,'build/engine-manifest.json'),JSON.stringify(manifest,null,2));

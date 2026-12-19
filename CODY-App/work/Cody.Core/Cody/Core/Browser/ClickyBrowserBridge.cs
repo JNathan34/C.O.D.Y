@@ -1462,15 +1462,23 @@ public sealed class ClickyBrowserBridge
 		{
 			throw new FileNotFoundException("The browser helper isn't in the app's folder.");
 		}
-        // The browser does not inherit the engine's profile environment. Keep
-        // its native helper on the same profile instead of starting another app.
-        Directory.CreateDirectory(Path.GetDirectoryName(manifestPath));
-        string launcher = Path.Combine(Path.GetDirectoryName(manifestPath), "CODYBrowserHost.cmd");
-        string profile = (DataRoot ?? AppPaths.Root).Replace("%", "%%");
-        string helper = bundledHelperPath.Replace("%", "%%");
-        string shell = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "C.O.D.Y.exe"));
-        string startShell = File.Exists(shell) ? "start \"\" \"" + shell.Replace("%", "%%") + "\" --background >nul 2>nul\r\n" : "";
-        File.WriteAllText(launcher, "@echo off\r\n@chcp 65001>nul\r\nsetlocal\r\nset \"HEYCLICKY_DATA_DIR=" + profile + "\"\r\n" + startShell + "\"" + helper + "\" %*\r\n", new UTF8Encoding(false));
+		// The extension retries automatically, even after a tray exit. Give the
+		// helper the engine's profile without starting the desktop app on retry.
+		Directory.CreateDirectory(Path.GetDirectoryName(manifestPath));
+		string launcher = Path.Combine(Path.GetDirectoryName(manifestPath), "CODYBrowserHost.cmd");
+		string profile = (DataRoot ?? AppPaths.Root).Replace("%", "%%");
+		string connection = Path.Combine(directory, "connection.json").Replace("%", "%%");
+		string helper = bundledHelperPath.Replace("%", "%%");
+		// Shutdown removes connection.json. Ignore retries until the next startup.
+		File.WriteAllLines(launcher, new[]
+		{
+			"@echo off",
+			"@chcp 65001>nul",
+			"setlocal",
+			$"if not exist \"{connection}\" exit /b 0",
+			$"set \"HEYCLICKY_DATA_DIR={profile}\"",
+			$"\"{helper}\" %*"
+		}, new UTF8Encoding(false));
 		ChromiumBrowsers.Register(manifestPath, launcher, BundledExtensionIds(), registryRoot);
 	}
 
